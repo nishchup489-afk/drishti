@@ -10,12 +10,14 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
 packages = [
-    {include = "crawler", from = "src"},
-    {include = "indexer", from = "src"}
+    {include = "crawler"},
+    {include = "indexer"}
 ]
 
 [tool.poetry.dependencies]
-backend = {path = "../backend", develop = true}
+# Drishti still imports the Developer's Eye backend package (models, db session).
+# Clone developers-eye next to this repo so ../developers-eye/backend exists.
+backend = {path = "../developers-eye/backend", develop = true}
 
 [dependency-groups]
 dev = [

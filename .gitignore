@@ -1,0 +1,29 @@
+# Environment files: secrets stay local. Only the *.example files are committed.
+.env
+.env.*
+*.env
+!.env.example
+!.env.local.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Local Poetry settings (virtualenvs.in-project etc.)
+poetry.toml
+
+# Logs and reports written at runtime
+*.log
+logs/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+[Dd]esktop.ini
+.idea/
+.vscode/
