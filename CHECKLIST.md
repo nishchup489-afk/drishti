@@ -55,6 +55,18 @@ Get the repo ready so 2.0 work doesn't fight the 1.0 layout.
 - [ ] Update the README "Getting started" for a standalone clone
 - **Done when:** `git clone` + `poetry install` + `alembic upgrade head` + `pytest` work in this repo with no Developer's Eye checkout.
 
+#### December 3 checklist
+
+Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integration. The first milestone is to run Drishti independently with its own PostgreSQL database.
+
+- [x] Migrated the local test database and ran 736 tests and 37 subtests using .env.local.
+- [x] Ran a live crawl on the local runtime database. The Python documentation returned HTTP 200 and the worker saved a document.
+- [ ] Inventory the crawler and indexer tables, migrations, and remaining backend imports, including monitoring and reporting.
+- [ ] Move Drishti-owned models, database settings, session setup, and Alembic migrations into Drishti. Include indexer vocabulary and monitoring tables.
+- [ ] Remove the backend path dependency, regenerate the lockfile, and document standalone setup.
+- [ ] Verify install, migration, pytest, and a live crawl from a clean clone without Developer’s Eye.
+- [ ] Give Developer’s Eye a separate read connection for search and dashboards. Route writes to Drishti-owned data through Drishti and rehearse the cutover on a copy before switching.
+
 ### 0.2 CI
 - [ ] GitHub Actions workflow: lint (ruff), type-check (mypy or pyright), `pytest tests/crawler`, `pytest tests/indexer`
 - [ ] Postgres service container for the integration tests
