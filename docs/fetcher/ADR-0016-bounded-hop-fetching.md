@@ -7,7 +7,7 @@ area: crawler
 feature: fetcher
 code:
 - crawler/src/crawler/fetcher/fetch.py
-- crawler/src/crawler/fetcher/config.py
+- cofig/fetcher.py
 - crawler/src/crawler/fetcher/errors.py
 - crawler/src/crawler/policy_and_politeness/policy_coordinator.py
 supersedes: null
@@ -61,7 +61,7 @@ The crawler primarily ingests extractable docs and structured text. Bounded HTTP
 Code inspected at [facd333](https://github.com/nishchup489-afk/developers_eye/commit/facd3336285f2da58b4f9c73efcd0d5ed6a05492). This is a retrospective record of the implementation, not a load-test result. Alternatives without a linked prototype are design comparisons, not experiments that were run.
 
 - [`crawler/src/crawler/fetcher/fetch.py`](../../../crawler/src/crawler/fetcher/fetch.py)
-- [`crawler/src/crawler/fetcher/config.py`](../../../crawler/src/crawler/fetcher/config.py)
+- [`cofig/fetcher.py`](../../cofig/fetcher.py)
 - [`crawler/src/crawler/fetcher/errors.py`](../../../crawler/src/crawler/fetcher/errors.py)
 - [`crawler/src/crawler/policy_and_politeness/policy_coordinator.py`](../../../crawler/src/crawler/policy_and_politeness/policy_coordinator.py)
 

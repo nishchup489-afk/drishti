@@ -14,8 +14,9 @@ import httpx
 
 from crawler.policy_and_politeness.redirect_policy import validate_redirect_url
 
+from config.fetcher import FetcherConfig
+
 from .client import create_pinned_client
-from .config import FetcherConfig
 from .errors import FetcherSecurityError, ResponseTooLargeError
 from .schemas import OneHopResponse
 from .transport import validate_approved_ips

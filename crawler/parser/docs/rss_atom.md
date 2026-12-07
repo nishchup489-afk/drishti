@@ -63,7 +63,7 @@ A feed source uses `kind: "rss"`, including Atom feeds:
 }
 ```
 
-Add the definition to a JSON array under `seed/sources`. The worker's startup registration inserts new slugs and discovery queues the feed endpoint. Existing source configuration is preserved; changing an already-registered slug's JSON does not overwrite its database row.
+Add the definition to a JSON array under `cofig/sources/`. The worker's startup registration inserts new slugs and discovery queues the feed endpoint. Existing source configuration is preserved; changing an already-registered slug's JSON does not overwrite its database row.
 
 The endpoint can be outside `/docs`. Imported entry URLs must still be on an allowed host and inside the configured content paths.
 

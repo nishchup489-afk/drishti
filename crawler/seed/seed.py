@@ -9,12 +9,13 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
 
-from backend.db.session import SessionFactory
-from backend.models.source import Source
-from backend.schema.source import SourceCreate
+import config
+from db.core.session import SessionFactory
+from db.models.source import Source
+from db.schemas.source import SourceCreate
 
 
-SOURCES_DIR = Path(__file__).resolve().parent / "sources"
+SOURCES_DIR = Path(config.__file__).resolve().parent / "sources"
 
 
 def load_source() -> list[dict[str, Any]]:

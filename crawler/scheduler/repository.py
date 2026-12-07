@@ -11,8 +11,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.crawl_attempt import CrawlAttempt
-from backend.models.crawler_frontier import CrawlTarget
+from db.models.crawl_attempt import CrawlAttempt
+from db.models.crawler_frontier import CrawlTarget
 from crawler.writer.attempts import close_abandoned_attempts
 
 # A claim holds its host for this long unless the request finishes sooner. It

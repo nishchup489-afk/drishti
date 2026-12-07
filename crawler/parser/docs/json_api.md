@@ -77,7 +77,7 @@ The corresponding source can be:
 }
 ```
 
-Add this definition to a JSON array under `seed/sources`. Startup sync registers new slugs and discovery queues an `api` target. Updating a source that already exists requires a registry update; startup insertion deliberately does not overwrite existing rows.
+Add this definition to a JSON array under `cofig/sources/`. Startup sync registers new slugs and discovery queues an `api` target. Updating a source that already exists requires a registry update; startup insertion deliberately does not overwrite existing rows.
 
 ## 4. What do those paths mean?
 

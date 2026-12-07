@@ -11,15 +11,15 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.models.crawl_attempt import CrawlAttempt
-from backend.models.crawl_host import CrawlHost
-from backend.models.crawl_monitor import CrawlEvent
-from backend.models.crawler_frontier import CrawlTarget
-from backend.models.documents import Document
-from backend.models.search_index import SearchIndex
-from backend.models.source import Source
-from backend.schema.crawler_frontier import CrawlTargetCreate, CrawlTargetRead
-from backend.admin_services.crawler_monitoring import build_monitor, inspect_document
+from db.models.crawl_attempt import CrawlAttempt
+from db.models.crawl_host import CrawlHost
+from db.models.crawl_monitor import CrawlEvent
+from db.models.crawler_frontier import CrawlTarget
+from db.models.documents import Document
+from db.models.search_index import SearchIndex
+from db.models.source import Source
+from db.schemas.crawler_frontier import CrawlTargetCreate, CrawlTargetRead
+from crawler.worker.monitoring import build_monitor, inspect_document
 from crawler.frontier.repository import enqueue_targets
 from crawler.policy_and_politeness.policy_coordinator import FetchResult, PolicyCoordinator
 from crawler.policy_and_politeness.politeness_policy import PolitenessManager

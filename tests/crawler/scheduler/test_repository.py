@@ -7,9 +7,9 @@ from uuid import uuid4
 
 from sqlalchemy import select, update, func, text
 
-from backend.db.session import SessionFactory
-from backend.models.source import Source
-from backend.models.crawler_frontier import CrawlTarget
+from db.core.session import SessionFactory
+from db.models.source import Source
+from db.models.crawler_frontier import CrawlTarget
 
 from colorama import Fore , Back , init 
 

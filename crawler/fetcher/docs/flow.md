@@ -502,7 +502,7 @@ Relevant files:
 
 - `crawler/src/crawler/fetcher/schemas.py`
 - `crawler/src/crawler/fetcher/fetch.py`
-- `crawler/src/crawler/fetcher/config.py`
+- `cofig/fetcher.py`
 - `crawler/src/crawler/fetcher/client.py`
 - `crawler/src/crawler/fetcher/transport.py`
 - `crawler/src/crawler/policy_and_politeness/policy_coordinator.py`

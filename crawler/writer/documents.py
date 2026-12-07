@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.documents import Document
+from db.models.documents import Document
 from crawler.processing import ProcessedDocument
 
 # Feed entries and API records describe a page; they are not the page.

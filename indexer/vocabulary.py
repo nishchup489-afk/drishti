@@ -18,8 +18,8 @@ from collections.abc import Iterable
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.models.search_index import SearchIndex
-from backend.models.search_terms import VocabularyChange
+from db.models.search_index import SearchIndex
+from db.models.search_terms import VocabularyChange
 
 _TERM = re.compile(r"[a-z][a-z0-9_+.#-]*\Z", re.ASCII)
 _SPECIAL = {"c++", "c#", "f#", ".net"}

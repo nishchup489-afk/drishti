@@ -1,5 +1,5 @@
 File	Responsibility
-config.py	Indexer settings and limits
+cofig/indexer.py	Indexer settings and limits
 schemas.py	Data structures shared between components
 errors.py	Custom indexer exceptions
 selector.py	Find documents requiring indexing

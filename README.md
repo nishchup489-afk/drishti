@@ -179,22 +179,17 @@ This schema is a proposal, not an implemented API.
 
 ---
 
-## Getting started (1.0)
+## Getting started
 
-**Requirements:** Python 3.14+, Poetry, PostgreSQL. Drishti currently runs inside the Developer's Eye repo as a submodule and depends on its `backend` package.
+Requires Python 3.14+, Poetry, and a PostgreSQL database. Create an empty database named `drishti`, copy [the database settings template](config/.env.example) to `config/.env`, and set `DATABASE_URL` for that database. The migration installs PostgreSQL's `pg_trgm` extension for the vocabulary index.
 
 ```bash
-git clone --recurse-submodules https://github.com/nishchup489-afk/developers_eye.git
-cd developers_eye
-
-# Database
-cd backend
+git clone https://github.com/nishchup489-afk/drishti.git
+cd drishti
 poetry install
-poetry run alembic -c alembic.ini upgrade head
+poetry run alembic upgrade head
 
 # Crawler
-cd ../drishti
-poetry install
 poetry run python -m crawler.main bootstrap                 # register sources, queue start URLs
 poetry run python -m crawler.worker.runner --forever --concurrency 2
 
@@ -212,13 +207,21 @@ Commands:
 | `crawler.worker.runner --forever` | Run a crawl worker |
 | `indexer.worker.runner --forever` | Run an indexing worker |
 
+Before bootstrapping an empty database, set `is_enabled` to `true` for the sources you want to crawl in [`config/sources/`](config/sources/). Exported environment variables take precedence over the database settings in `config/.env`.
+
+### Existing Developer's Eye databases
+
+Drishti tracks its schema using `drishti_alembic_version`. If the existing database already has the crawler and indexer tables, compare its schema against revision `0001` on a scratch database first. Verify the owned tables, constraints, indexes and host registration trigger. Once it matches, record the baseline with `poetry run alembic stamp 0001`, then run `poetry run alembic upgrade head`. Stamping records the revision without recreating the tables or moving their data. Use a single migration owner for future changes to these tables.
+
+When running a Developer's Eye index worker with the backend package installed, set `INDEXER_CATEGORIZER=backend.search.categories:categorize` to keep applying its result categories. Bump `INDEXER_INDEX_VERSION` when changing category rules for an already indexed corpus.
+
 ### Tests
 
 ```bash
-cd drishti
-poetry run pytest tests/crawler
-poetry run pytest tests/indexer
+poetry run pytest
 ```
+
+For integration tests, migrate a dedicated PostgreSQL database and set `TEST_DATABASE_URL`. See the [test setup](tests/README.md#4-verify-real-postgresql-writes).
 
 ---
 

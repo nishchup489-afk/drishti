@@ -75,7 +75,7 @@ Private helper constructing `IndexResult`. Uses `perf_counter()` for elapsed mil
 
 ```python
 from backend.db.session import SessionFactory
-from indexer.config import IndexerConfig
+from cofig.indexer import IndexerConfig
 from indexer.selector import select_index_candidates
 from indexer.service import index_candidate
 

@@ -10,8 +10,8 @@ from datetime import datetime
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.crawl_attempt import CrawlAttempt
-from backend.models.crawl_monitor import CrawlEvent
+from db.models.crawl_attempt import CrawlAttempt
+from db.models.crawl_monitor import CrawlEvent
 
 
 VALID_OUTCOMES = frozenset({

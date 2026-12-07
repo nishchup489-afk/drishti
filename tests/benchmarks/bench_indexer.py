@@ -35,8 +35,8 @@ def vocabulary(size: int) -> list[str]:
 async def prepare(session_factory, count: int, words: list[str]) -> None:
     from sqlalchemy import delete, insert, text
 
-    from backend.models import Document
-    from backend.models.source import Source
+    from db.models import Document
+    from db.models.source import Source
 
     async with session_factory() as session, session.begin():
         await session.execute(text("TRUNCATE search_index, search_terms"))
@@ -72,7 +72,7 @@ async def index_shard(session_factory, config) -> int:
 
 
 async def shard_main(args) -> None:
-    from backend.db.session import SessionFactory, engine
+    from db.core.session import SessionFactory, engine
     from indexer.config import IndexerConfig
 
     logging.disable(logging.WARNING)
@@ -124,7 +124,7 @@ async def run_level(session_factory, concurrency: int, args, *, drain) -> dict:
 
 
 async def main(args) -> None:
-    from backend.db.session import SessionFactory, engine
+    from db.core.session import SessionFactory, engine
 
     try:
         from indexer.vocabulary import drain_vocabulary_changes as drain

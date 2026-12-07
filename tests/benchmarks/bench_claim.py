@@ -21,8 +21,8 @@ from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.models.crawler_frontier import CrawlTarget
-from backend.models.source import Source
+from db.models.crawler_frontier import CrawlTarget
+from db.models.source import Source
 
 
 def load(path):

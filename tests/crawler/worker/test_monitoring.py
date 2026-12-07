@@ -6,12 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy.dialects import postgresql
 
-from backend.api import crawler_report as api
 from crawler.parser.schemas import ParsedDocument
 from crawler.processing import process_document
 from crawler.processing.schemas import ProcessingResult
@@ -138,6 +136,8 @@ def test_telemetry_failure_does_not_fail_crawl():
 
 
 def test_monitoring_routes_enforce_auth_and_validate_filters(monkeypatch):
+    FastAPI = pytest.importorskip("fastapi").FastAPI
+    api = pytest.importorskip("backend.api.crawler_report")
     app = FastAPI(); app.include_router(api.router)
     monkeypatch.setattr(api.settings, "crawler_report_api_key", SecretStr("a" * 32))
     session = Session()

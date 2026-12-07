@@ -18,7 +18,7 @@ if SRC.name != "src":
 if SRC.is_dir() and str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from backend.models.documents import Document
+from db.models.documents import Document
 from indexer.config import IndexerConfig
 from indexer.schemas import IndexCandidate, IndexDocument
 

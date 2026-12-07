@@ -32,7 +32,7 @@ from collections.abc import Mapping
 
 from colorama import Fore, Style, init as colorama_init
 
-from backend.db.session import SessionFactory, engine
+from db.core.session import SessionFactory, engine
 from crawler.fetcher.fetch import HTTPXHopFetcher
 from crawler.parser.errors import ParserError
 from crawler.parser.parser import parse

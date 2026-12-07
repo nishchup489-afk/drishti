@@ -13,7 +13,7 @@ One test layer cannot prove all three.
 From the repository root:
 
 ```powershell
-.\crawler\.venv\Scripts\python.exe -m pytest crawler/tests -q
+poetry run pytest tests/crawler -q --ignore=tests/crawler/writer/test_database_writer.py
 ```
 
 These tests use literal XML/JSON and test doubles for network and persistence. Worker tests still run the actual parser and content processor. They cover configuration, document identities, scope, pagination, robots headers, malformed input and bounded parsing.
@@ -23,28 +23,28 @@ The feed package exposes `parse_feed` through both `crawler.parser.feeds` and `c
 ## 3. Run the existing offline regression suite too
 
 ```powershell
-.\crawler\.venv\Scripts\python.exe -m pytest crawler/tests backend/tests -q --ignore=crawler/tests/crawler/worker/test_live_pipeline.py --ignore=crawler/tests/crawler/writer/test_database_writer.py --ignore=crawler/tests/crawler/policy_and_politeness/test_dns_policy.py
+poetry run pytest -q --ignore=tests/crawler/writer/test_database_writer.py
 ```
 
-Why those exclusions? The live pipeline is a separate live-crawl tool. Writer tests need a dedicated database. The older DNS file has its own async test runner, so run that runner directly:
+Writer tests need a dedicated database. The DNS file also has a standalone runner:
 
 ```powershell
-.\crawler\.venv\Scripts\python.exe crawler/tests/crawler/policy_and_politeness/test_dns_policy.py
+poetry run python tests/crawler/policy_and_politeness/test_dns_policy.py
 ```
 
 The PostgreSQL pipeline cases skip when `TEST_DATABASE_URL` is absent. A skipped database test is not evidence that persistence passed.
 
 ## 4. Verify real PostgreSQL writes
 
-`TEST_DATABASE_URL` is read automatically from the repo-root `.env.local` (copy `.env.local.example`), so normal test runs need no `$env:` line. The commands below are only for running migrations against the test database, where `DATABASE_URL` must point at it too.
+`TEST_DATABASE_URL` is read automatically from `config/.env.local`. Copy `config/.env.local.example` to create it. Set `DATABASE_URL` to the same database when running Alembic.
 
 Create a separate test database, then set both variables for that test process:
 
 ```powershell
-$env:TEST_DATABASE_URL = "postgresql+asyncpg://postgres@127.0.0.1:55438/developers_eye_ingestion_test"
+$env:TEST_DATABASE_URL = "postgresql+asyncpg://postgres@127.0.0.1:55438/test_drishti"
 $env:DATABASE_URL = $env:TEST_DATABASE_URL
-.\crawler\.venv\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
-.\crawler\.venv\Scripts\python.exe -m pytest crawler/tests/crawler/worker/test_postgres_pipeline.py crawler/tests/crawler/writer/test_database_writer.py -q
+poetry run alembic upgrade head
+poetry run pytest -q
 ```
 
 The example DSN assumes a dedicated test server already running on port 55438 with matching authentication. It does not start a server or create that database. Set the DSN to your own isolated test database. Its name must contain `test`; the test helpers enforce that condition.

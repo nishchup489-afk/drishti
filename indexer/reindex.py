@@ -19,8 +19,8 @@ from collections.abc import Sequence
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.models.documents import Document
-from backend.models.search_index import SearchIndex
+from db.models.documents import Document
+from db.models.search_index import SearchIndex
 
 logger = logging.getLogger("indexer.reindex")
 MARKER = "reindex:pending"
@@ -120,7 +120,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 async def run_cli(args: argparse.Namespace) -> int:
-    from backend.db.session import SessionFactory, engine
+    from db.core.session import SessionFactory, engine
 
     try:
         if args.all:

@@ -14,9 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy import func, select
 
-from backend.models.crawler_frontier import CrawlTarget
-from backend.models.source import Source
-from backend.schema.crawler_frontier import CrawlTargetCreate
+from db.models.crawler_frontier import CrawlTarget
+from db.models.source import Source
+from db.schemas.crawler_frontier import CrawlTargetCreate
 from crawler.frontier.scope import CrawlScope, DEFAULT_MAX_PAGES
 
 

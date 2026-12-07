@@ -15,9 +15,9 @@ from datetime import datetime, timezone
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.documents import Document
-from backend.models.search_index import SearchIndex
-from indexer.config import IndexerConfig
+from db.models.documents import Document
+from db.models.search_index import SearchIndex
+from config.indexer import IndexerConfig
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -105,7 +105,7 @@ async def get_indexer_report(
 
 
 async def _main() -> None:
-    from backend.db.session import SessionFactory, engine
+    from db.core.session import SessionFactory, engine
 
     config = IndexerConfig.from_env()
     try:

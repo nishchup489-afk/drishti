@@ -12,9 +12,9 @@ from uuid import uuid4
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 
-from backend.db.session import SessionFactory
-from backend.models.crawl_attempt import CrawlAttempt
-from backend.models.crawl_monitor import CrawlEvent, CrawlWorker
+from db.core.session import SessionFactory
+from db.models.crawl_attempt import CrawlAttempt
+from db.models.crawl_monitor import CrawlEvent, CrawlWorker
 
 logger = logging.getLogger(__name__)
 worker_id: ContextVar[str | None] = ContextVar("crawler_worker_id", default=None)

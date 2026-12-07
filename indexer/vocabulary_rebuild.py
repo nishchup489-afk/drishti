@@ -19,8 +19,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.models.search_index import SearchIndex
-from backend.models.search_terms import SearchTerm, VocabularyChange
+from db.models.search_index import SearchIndex
+from db.models.search_terms import SearchTerm, VocabularyChange
 from indexer.vocabulary import lock_vocabulary, vocabulary_terms
 from indexer.worker.runner import setup_logging
 
@@ -147,7 +147,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 async def _run(*, progress_every: int, write_batch_size: int) -> tuple[int, int]:
     # Import lazily so --help works without initializing database settings.
-    from backend.db.session import SessionFactory, engine
+    from db.core.session import SessionFactory, engine
 
     try:
         return await rebuild_vocabulary(

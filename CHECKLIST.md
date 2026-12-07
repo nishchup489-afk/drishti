@@ -6,7 +6,7 @@ The full build checklist for Drishti 2.0. Work goes in phase order: each phase b
 
 - `[x]` done · `[ ]` not started. Use `[~]` in a PR description for "in progress".
 - Each section ends with **Done when**: the test that proves it's finished.
-- Paths refer to this repo. Database models and migrations currently live in the Developer's Eye `backend` package (`backend/alembic`), so schema changes go there until Phase 0 moves them.
+- Paths refer to this repo. Drishti's PostgreSQL models and Alembic migrations live in `db/`.
 - One rule decides scope: **if a real crawl job needs it, build it. If not, it waits.**
 
 ---
@@ -32,7 +32,7 @@ The full build checklist for Drishti 2.0. Work goes in phase order: each phase b
 - [x] robots.txt with status-aware handling and Crawl-delay (`crawler/policy_and_politeness/robots_policy.py`, `robots_rules.py`)
 - [x] Per-host and shared politeness, `Retry-After` parsing, 429/5xx backoff (`politeness_policy.py`, `shared_politeness.py`, `policy_coordinator.py`)
 - [x] DNS/IP safety policy and redirect policy (`dns_policy.py`, `redirect_policy.py`)
-- [x] Honest user agent `DevelopersEyeBot` (`crawler/config.py`)
+- [x] Honest user agent `DevelopersEyeBot` (`cofig/crawler.py`)
 - [x] Source registry, sitemap discovery, RSS/Atom feeds, JSON API ingestion (`crawler/seed/`, `crawler/parser/`)
 - [x] HTML text, links and metadata extraction (`crawler/parser/html/`)
 - [x] URL normalization, scope and depth limits (`crawler/frontier/urls.py`, `scope.py`)
@@ -49,10 +49,10 @@ The full build checklist for Drishti 2.0. Work goes in phase order: each phase b
 Get the repo ready so 2.0 work doesn't fight the 1.0 layout.
 
 ### 0.1 Repo independence
-- [ ] Decide where Drishti's database models live: still in Developer's Eye `backend`, or moved into Drishti (`drishti/db/`)
-- [ ] If moving: move the crawler-owned models (`crawl_attempt`, `crawl_host`, `crawler_frontier`, `documents`, `robot_cache`, `source`) and their Alembic migrations
-- [ ] Remove the `backend` path dependency from `pyproject.toml`, or make it optional
-- [ ] Update the README "Getting started" for a standalone clone
+- [x] Put Drishti's database models in `db/models/`
+- [x] Migrate crawler, indexer, vocabulary, and worker monitoring tables with Drishti's Alembic baseline
+- [x] Remove the `backend` path dependency from `pyproject.toml`
+- [x] Update the README "Getting started" for a standalone clone
 - **Done when:** `git clone` + `poetry install` + `alembic upgrade head` + `pytest` work in this repo with no Developer's Eye checkout.
 
 #### December 3 checklist
@@ -61,10 +61,10 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 
 - [x] Migrated the local test database and ran 736 tests and 37 subtests using .env.local.
 - [x] Ran a live crawl on the local runtime database. The Python documentation returned HTTP 200 and the worker saved a document.
-- [ ] Inventory the crawler and indexer tables, migrations, and remaining backend imports, including monitoring and reporting.
-- [ ] Move Drishti-owned models, database settings, session setup, and Alembic migrations into Drishti. Include indexer vocabulary and monitoring tables.
-- [ ] Remove the backend path dependency, regenerate the lockfile, and document standalone setup.
-- [ ] Verify install, migration, pytest, and a live crawl from a clean clone without Developer’s Eye.
+- [x] Inventory the crawler and indexer tables, migrations, and remaining backend imports, including monitoring and reporting.
+- [x] Move Drishti-owned models, database settings, session setup, and Alembic migrations into Drishti. Include indexer vocabulary and monitoring tables.
+- [x] Remove the backend path dependency, regenerate the lockfile, and document standalone setup.
+- [x] Verify install, migration, pytest, and a live crawl plus indexing in a clean checkout without Developer’s Eye installed.
 - [ ] Give Developer’s Eye a separate read connection for search and dashboards. Route writes to Drishti-owned data through Drishti and rehearse the cutover on a copy before switching.
 
 ### 0.2 CI
@@ -157,7 +157,7 @@ The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 - [ ] `drishti validate <job.yaml>` command
 - [ ] `drishti run <job.yaml>` command
 - [ ] Save the job file's hash with every crawl it produces (reproducibility)
-- [ ] Map the current Python constants in `crawler/config.py` and `crawler/fetcher/config.py` onto config fields; constants become defaults
+- [ ] Map the current Python constants in `cofig/crawler.py` and `cofig/fetcher.py` onto config fields; constants become defaults
 - [ ] Example job files in `examples/`
 - [ ] Rule: config controls crawl **policy**; extraction **logic** stays in code
 - **Done when:** a new crawl is set up by writing a file, not by editing Python.

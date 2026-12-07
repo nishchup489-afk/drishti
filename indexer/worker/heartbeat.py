@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from sqlalchemy.dialects.postgresql import insert
 
-from backend.models.crawl_monitor import IndexerWorker
+from db.models.crawl_monitor import IndexerWorker
 
 logger = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 5

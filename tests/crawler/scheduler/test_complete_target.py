@@ -7,9 +7,9 @@ from uuid import uuid4
 
 from colorama import Fore, Style, just_fix_windows_console
 
-from backend.db.session import SessionFactory
-from backend.models.source import Source
-from backend.models.crawler_frontier import CrawlTarget
+from db.core.session import SessionFactory
+from db.models.source import Source
+from db.models.crawler_frontier import CrawlTarget
 
 from crawler.scheduler.repository import complete_target
 

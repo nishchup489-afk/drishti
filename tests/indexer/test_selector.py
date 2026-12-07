@@ -25,8 +25,8 @@ from indexer.config import IndexerConfig
 from indexer.errors import IndexerConfigError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
-from backend.models.documents import Document
-from backend.models.search_index import SearchIndex
+from db.models.documents import Document
+from db.models.search_index import SearchIndex
 from indexer.selector import (
     is_index_current,
     select_index_candidates,

@@ -223,6 +223,8 @@ This separation also makes tests easier: we can inject a fake job handler into `
 
 # 6. `RunnerConfig` — all the rules in one dataclass
 
+`RunnerConfig` is defined in [`cofig/crawler.py`](../../../cofig/crawler.py).
+
 ```python
 @dataclass(frozen=True, slots=True)
 class RunnerConfig:

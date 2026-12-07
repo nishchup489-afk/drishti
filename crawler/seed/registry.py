@@ -3,8 +3,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.source import Source
-from backend.schema.source import SourceCreate, SourceUpdate
+from db.models.source import Source
+from db.schemas.source import SourceCreate, SourceUpdate
 
 
 class SourceNotFoundError(LookupError):

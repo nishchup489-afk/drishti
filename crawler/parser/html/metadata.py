@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import urldefrag, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Tag
-from crawler.config import DEFAULT_USER_AGENT
+from config.crawler import DEFAULT_USER_AGENT
 
 
 _WHITESPACE = re.compile(r"\s+")

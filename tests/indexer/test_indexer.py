@@ -22,7 +22,7 @@ from sqlalchemy.pool import NullPool
 from indexer.analyzer import analyze_index_document
 from indexer.builder import build_index_document, calculate_index_hash, prepare_index_document
 from indexer.config import IndexerConfig
-from backend.models.documents import Document
+from db.models.documents import Document
 from datetime import datetime, timezone
 from sqlalchemy.dialects import postgresql
 from indexer.schemas import IndexStatus

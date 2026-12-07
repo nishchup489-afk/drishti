@@ -23,12 +23,12 @@ from crawler.worker.jobs.schemas import JobOutcome, JobResult, TargetAction
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.db.session import SessionFactory
-from backend.models.crawler_frontier import CrawlTarget
-from backend.models.source import Source
-from backend.schema.crawler_frontier import CrawlTargetCreate
+from db.core.session import SessionFactory
+from db.models.crawler_frontier import CrawlTarget
+from db.models.source import Source
+from db.schemas.crawler_frontier import CrawlTargetCreate
+from config.fetcher import ALLOWED_MEDIA_TYPES, FetcherConfig
 from crawler.fetcher.fetch import HTTPXHopFetcher
-from crawler.fetcher.config import ALLOWED_MEDIA_TYPES, FetcherConfig
 from crawler.fetcher.schemas import OneHopFetcher
 from crawler.frontier.repository import enqueue_targets
 from crawler.frontier.scope import CrawlScope

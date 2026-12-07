@@ -26,12 +26,12 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 # Import all models to register their tables/foreign keys with Base.metadata.
-import backend.models  # noqa: F401
-from backend.db.base import Base
-from backend.models.crawl_attempt import CrawlAttempt
-from backend.models.crawler_frontier import CrawlTarget
-from backend.models.documents import Document
-from backend.models.source import Source
+import db.models  # noqa: F401
+from db.core.base import Base
+from db.models.crawl_attempt import CrawlAttempt
+from db.models.crawler_frontier import CrawlTarget
+from db.models.documents import Document
+from db.models.source import Source
 
 from crawler.parser.schemas import ParsedDocument
 from crawler.processing import process_document

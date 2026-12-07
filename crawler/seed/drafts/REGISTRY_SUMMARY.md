@@ -2,9 +2,9 @@
 
 Built from nish's 197-row draft (2026-11-07), with fixes and additions. Nothing here is enabled: every row has `is_enabled: false` so you can turn sources on in batches.
 
-Files in this folder:
+The JSON files live in `cofig/source_drafts/` by default. The reports, generator, and inputs live in `crawler/seed/drafts/`.
 
-- `documentation.json`, `blogs.json`, `apis.json`: seedable rows in the exact `SourceCreate` shape (`kind` is website / rss / api). Copy into `../sources/` when you want them seeded. They sit in `drafts/` because `seed.py` loads every `*.json` in `sources/`.
+- `documentation.json`, `blogs.json`, `apis.json`: seedable rows in the exact `SourceCreate` shape (`kind` is website / rss / api). Copy selected definitions into `cofig/sources/` to seed them.
 - `offline_datasets.json`: the Stack Overflow dump. Not seedable; it needs an importer.
 - `github_issue_repos.json`: 500 repo allowlist for the GitHub issues source (from GitHub search, top by stars, filtered).
 - `source_registry_draft.tsv`: your column layout plus `version_pin`, `est_docs`, `max_docs`.

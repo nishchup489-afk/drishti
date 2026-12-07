@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
-from indexer.config import IndexerConfig
+from config.indexer import IndexerConfig
 from indexer.errors import IndexDocumentError
 from indexer.schemas import IndexDocument
 

@@ -60,7 +60,7 @@ async def seed(session_factory, count: int) -> None:
     from sqlalchemy.dialects.postgresql import ARRAY
     from sqlalchemy.types import Text
 
-    from backend.models.source import Source
+    from db.models.source import Source
 
     async with session_factory() as session, session.begin():
         await session.execute(text("TRUNCATE search_index, search_terms, vocabulary_change"))
@@ -78,7 +78,7 @@ async def seed(session_factory, count: int) -> None:
             await session.execute(statement, {"source": source_id, "words": WORDS, "word_count": len(WORDS) - 1,
                                               "first": first, "last": min(first + 4_999, count)})
         print(f"seeded {min(first + 4_999, count)} in {time.perf_counter() - started:.0f}s", flush=True)
-    from backend.db.session import engine
+    from db.core.session import engine
 
     async with engine.connect() as connection:
         connection = await connection.execution_options(isolation_level="AUTOCOMMIT")
@@ -119,7 +119,7 @@ async def measure(session_factory, rounds: int) -> dict:
 
 
 async def main(args) -> None:
-    from backend.db.session import SessionFactory, engine
+    from db.core.session import SessionFactory, engine
 
     logging.disable(logging.WARNING)
     if not args.reuse:

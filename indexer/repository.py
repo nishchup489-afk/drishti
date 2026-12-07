@@ -25,8 +25,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.documents import Document
-from backend.models.search_index import SearchIndex
+from db.models.documents import Document
+from db.models.search_index import SearchIndex
 from indexer.vector import SearchVectors
 
 _INDEX_HASH = re.compile(r"v[1-9][0-9]*:[0-9a-f]{64}\Z")

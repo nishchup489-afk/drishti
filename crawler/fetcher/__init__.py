@@ -1,6 +1,7 @@
 """Developer's Eye safe one-hop HTTP fetcher."""
 
-from .config import FetcherConfig
+from config.fetcher import FetcherConfig
+
 from .errors import FetcherSecurityError, ResponseTooLargeError
 from .fetch import HTTPXHopFetcher
 from .schemas import OneHopFetcher, OneHopResponse

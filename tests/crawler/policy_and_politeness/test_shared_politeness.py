@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.models.crawl_host import CrawlHost
+from db.models.crawl_host import CrawlHost
 from crawler.policy_and_politeness.shared_politeness import HostBusyError, SharedPolitenessManager
 
 

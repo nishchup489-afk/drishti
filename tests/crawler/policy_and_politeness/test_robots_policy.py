@@ -15,8 +15,8 @@ from uuid import uuid4
 from colorama import Fore, Style, just_fix_windows_console
 from sqlalchemy import func, select, update
 
-from backend.db.session import SessionFactory
-from backend.models.robot_cache import RobotsCache
+from db.core.session import SessionFactory
+from db.models.robot_cache import RobotsCache
 from crawler.policy_and_politeness.robots_policy import (
     DEFAULT_DEFER_SECONDS,
     MAX_ROBOTS_BYTES,

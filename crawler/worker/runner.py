@@ -40,15 +40,16 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from crawler.worker.logging_config import setup_logging
+from config.crawler import RunnerConfig
+from config.crawler_logging import setup_logging
 from crawler.policy_and_politeness.politeness_policy import DEFAULT_MIN_INTERVAL_SECONDS
 from crawler.policy_and_politeness.shared_politeness import SharedPolitenessManager
-from backend.db.session import DATABASE_UNAVAILABLE_ERRORS, SessionFactory, engine
-from backend.schema.crawler_frontier import CrawlTargetRead
+from db.core.session import DATABASE_UNAVAILABLE_ERRORS, SessionFactory, engine
+from db.schemas.crawler_frontier import CrawlTargetRead
 from crawler.scheduler.repository import claim_targets, recover_expired_leases
 from crawler.worker.telemetry import WorkerMonitor, active_targets, checkpoint
 from crawler.worker.recovery import recover_failed_claim
-from backend.models.crawl_attempt import CrawlAttempt
+from db.models.crawl_attempt import CrawlAttempt
 from sqlalchemy import func, select
 
 logger = logging.getLogger("crawler.worker.runner")
@@ -64,36 +65,6 @@ REAP_INTERVAL_SECONDS = 30.0
 # Spaces out claims under load, so finishing 100 jobs is not 100 claim queries.
 MIN_CLAIM_GAP_SECONDS = 0.05
 DATABASE_RETRY_SECONDS = 5.0
-
-
-@dataclass(frozen=True, slots=True)
-class RunnerConfig:
-    batch_size: int = 5
-    concurrency: int = 2
-    lease_seconds: int = 300
-    job_timeout_seconds: int = 240
-    poll_seconds: float = 1.0
-    source_id: int | None = None
-    forever: bool = False
-
-    def __post_init__(self) -> None:
-        if self.batch_size < 1:
-            raise ValueError("batch_size must be >= 1")
-        if self.concurrency < 1:
-            raise ValueError("concurrency must be >= 1")
-        if self.lease_seconds < 30:
-            raise ValueError("lease_seconds must be >= 30")
-        if self.job_timeout_seconds <= 0:
-            raise ValueError("job_timeout_seconds must be positive")
-        if self.job_timeout_seconds > self.lease_seconds - 15:
-            raise ValueError(
-                "job_timeout_seconds must leave at least 15 seconds "
-                "before lease expiration for finalization"
-            )
-        if self.poll_seconds <= 0:
-            raise ValueError("poll_seconds must be positive")
-        if self.source_id is not None and self.source_id <= 0:
-            raise ValueError("source_id must be positive")
 
 
 @dataclass(slots=True)
@@ -417,7 +388,7 @@ async def sync_sources_once() -> None:
 
 
 async def main(config: RunnerConfig, *, min_interval_seconds: float = DEFAULT_MIN_INTERVAL_SECONDS) -> int:
-    from backend.core.shutdown import with_sigterm
+    from core.shutdown import with_sigterm
     try:
         return await with_sigterm(_main(config, min_interval_seconds=min_interval_seconds))
     finally:

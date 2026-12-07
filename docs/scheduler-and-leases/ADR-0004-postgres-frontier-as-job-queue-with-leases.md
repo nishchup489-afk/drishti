@@ -11,7 +11,7 @@ code:
   - crawler/src/crawler/scheduler/repository.py:fail_target
   - crawler/src/crawler/scheduler/repository.py:recover_expired_leases
   - crawler/src/crawler/worker/runner.py:claim_batch
-  - crawler/src/crawler/worker/runner.py:RunnerConfig
+  - cofig/crawler.py:RunnerConfig
   - crawler/src/crawler/worker/recovery.py:recover_failed_claim
   - crawler/src/crawler/writer/attempts.py:close_abandoned_attempts
   - backend/src/backend/models/crawler_frontier.py

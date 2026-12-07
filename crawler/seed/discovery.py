@@ -1,7 +1,7 @@
 
-from backend.db.session import SessionFactory
-from backend.models.source import Source
-from backend.schema.crawler_frontier import CrawlTargetCreate
+from db.core.session import SessionFactory
+from db.models.source import Source
+from db.schemas.crawler_frontier import CrawlTargetCreate
 
 from crawler.frontier.urls import normalize_url
 from crawler.frontier.repository import enqueue_targets

@@ -7,10 +7,10 @@ from datetime import datetime
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.models.crawler_frontier import CrawlTarget
-from backend.models.documents import Document
-from backend.models.source import Source
-from backend.schema.crawler_frontier import CrawlTargetCreate
+from db.models.crawler_frontier import CrawlTarget
+from db.models.documents import Document
+from db.models.source import Source
+from db.schemas.crawler_frontier import CrawlTargetCreate
 from crawler.frontier.repository import enqueue_targets
 from crawler.frontier.urls import normalize_url
 from crawler.frontier.scope import CrawlScope, DEFAULT_MAX_PAGES

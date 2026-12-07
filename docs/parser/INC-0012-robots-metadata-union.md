@@ -8,7 +8,7 @@ area: crawler
 feature: parser
 code:
 - crawler/src/crawler/parser/html/metadata.py
-- crawler/src/crawler/config.py
+- cofig/crawler.py
 - crawler/src/crawler/processing/processing.py
 fix_commits:
 - feccf251f827c48833694e76c0c9fffb42010793
@@ -59,5 +59,5 @@ Merge every generic and own-bot tag, preserve restrictive directives, ignore oth
 [Historical metadata log](../../journal/update-log/05_robots_metadata.md).
 
 - [`crawler/src/crawler/parser/html/metadata.py`](../../../crawler/src/crawler/parser/html/metadata.py)
-- [`crawler/src/crawler/config.py`](../../../crawler/src/crawler/config.py)
+- [`cofig/crawler.py`](../../cofig/crawler.py)
 - [`crawler/src/crawler/processing/processing.py`](../../../crawler/src/crawler/processing/processing.py)

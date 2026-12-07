@@ -10,12 +10,16 @@ Inputs are checked in under inputs/:
 Every row is validated first. If anything fails, the script prints the errors,
 exits with status 1 and writes nothing.
 
-Outputs (into OUT dir):
+JSON outputs (defaults to cofig/source_drafts/):
   documentation.json, blogs.json, apis.json   -> seedable SourceCreate rows (website/rss/api)
   offline_datasets.json                        -> not seedable (Stack Overflow dump)
   github_issue_repos.json                      -> repo allowlist for the GitHub issues source
+
+Reports (default to this script's folder):
   source_registry_draft.tsv                    -> nish's columns + max_docs, est_docs, version_pin
   REGISTRY_SUMMARY.md                          -> readable table + totals + review notes
+
+Use --out to write all outputs to the same directory.
 """
 import argparse, csv, json, math, os, re, sys
 from collections import Counter, defaultdict
@@ -23,12 +27,15 @@ from posixpath import normpath
 from urllib.parse import urlsplit, unquote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 _cli = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 _cli.add_argument("--draft", default=os.path.join(HERE, "inputs", "nish_registry_draft.tsv"))
 _cli.add_argument("--github", default=os.path.join(HERE, "inputs", "github_top_repos.tsv"))
-_cli.add_argument("--out", default=HERE)
+_cli.add_argument("--out")
 _args = _cli.parse_args()
-DRAFT, GH, OUT = _args.draft, _args.github, _args.out
+DRAFT, GH = _args.draft, _args.github
+OUT = _args.out if _args.out is not None else HERE
+JSON_OUT = _args.out if _args.out is not None else os.path.join(REPO_ROOT, "cofig", "source_drafts")
 for _required in (DRAFT, GH):
     if not os.path.isfile(_required):
         sys.exit(f"Missing input file: {_required}")
@@ -674,8 +681,9 @@ if errors:
         print(" -", problem, file=sys.stderr)
     sys.exit(1)
 os.makedirs(OUT, exist_ok=True)
+os.makedirs(JSON_OUT, exist_ok=True)
 def dump(name, obj):
-    with open(os.path.join(OUT, name), "w", encoding="utf-8", newline="\n") as f:
+    with open(os.path.join(JSON_OUT, name), "w", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, indent=2, ensure_ascii=False); f.write("\n")
 dump("documentation.json", docs)
 dump("blogs.json", blogs)
@@ -715,8 +723,8 @@ out=[]
 w=out.append
 w("# Source registry draft\n")
 w("Built from nish's 197-row draft (2026-11-07), with fixes and additions. Nothing here is enabled: every row has `is_enabled: false` so you can turn sources on in batches.\n")
-w("Files in this folder:\n")
-w("- `documentation.json`, `blogs.json`, `apis.json`: seedable rows in the exact `SourceCreate` shape (`kind` is website / rss / api). Copy into `../sources/` when you want them seeded. They sit in `drafts/` because `seed.py` loads every `*.json` in `sources/`.")
+w("The JSON files live in `cofig/source_drafts/` by default. The reports, generator, and inputs live in `crawler/seed/drafts/`.\n")
+w("- `documentation.json`, `blogs.json`, `apis.json`: seedable rows in the exact `SourceCreate` shape (`kind` is website / rss / api). Copy selected definitions into `cofig/sources/` to seed them.")
 w("- `offline_datasets.json`: the Stack Overflow dump. Not seedable; it needs an importer.")
 w("- `github_issue_repos.json`: 500 repo allowlist for the GitHub issues source (from GitHub search, top by stars, filtered).")
 w("- `source_registry_draft.tsv`: your column layout plus `version_pin`, `est_docs`, `max_docs`.")

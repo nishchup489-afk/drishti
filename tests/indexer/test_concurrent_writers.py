@@ -14,11 +14,11 @@ from sqlalchemy import delete, func, insert, literal, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.models.crawler_frontier import CrawlTarget
-from backend.models.documents import Document
-from backend.models.search_index import SearchIndex
-from backend.models.search_terms import VocabularyChange
-from backend.models.source import Source
+from db.models.crawler_frontier import CrawlTarget
+from db.models.documents import Document
+from db.models.search_index import SearchIndex
+from db.models.search_terms import VocabularyChange
+from db.models.source import Source
 from crawler.processing import ProcessedDocument
 from crawler.writer.documents import upsert_document
 from indexer.config import IndexerConfig

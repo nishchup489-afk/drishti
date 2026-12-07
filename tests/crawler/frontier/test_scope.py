@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from backend.schema.crawler_frontier import CrawlTargetCreate
+from db.schemas.crawler_frontier import CrawlTargetCreate
 from crawler.frontier.repository import enqueue_targets
 from crawler.frontier.scope import CrawlScope
 from crawler.parser.schemas import DiscoveredLink, ParseResult

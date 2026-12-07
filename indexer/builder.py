@@ -21,8 +21,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.documents import Document
-from indexer.config import IndexerConfig
+from db.models.documents import Document
+from config.indexer import IndexerConfig
 from indexer.errors import (
     IndexDocumentError,
     IndexDocumentTooLargeError,

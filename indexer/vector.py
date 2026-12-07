@@ -23,8 +23,8 @@ from sqlalchemy import Text, cast, func, literal, literal_column
 from sqlalchemy.dialects.postgresql import REGCONFIG, TSVECTOR
 from sqlalchemy.sql.elements import ColumnElement
 
+from config.indexer import IndexerConfig
 from indexer.analyzer import AnalyzedDocument, AnalyzedField
-from indexer.config import IndexerConfig
 
 # Valid unquoted PostgreSQL configuration identifiers, optionally schema-qualified.
 # The name is *also* bound as data, never interpolated into raw SQL.

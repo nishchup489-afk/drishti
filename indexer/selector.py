@@ -16,9 +16,9 @@ from __future__ import annotations
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.documents import Document
-from backend.models.search_index import SearchIndex
-from indexer.config import IndexerConfig
+from db.models.documents import Document
+from db.models.search_index import SearchIndex
+from config.indexer import IndexerConfig
 from indexer.schemas import IndexCandidate
 
 

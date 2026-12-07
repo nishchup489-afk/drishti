@@ -10,7 +10,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.models.search_terms import SearchTerm, VocabularyChange
+from db.models.search_terms import SearchTerm, VocabularyChange
 from indexer.vocabulary import (
     drain_vocabulary_changes,
     lock_vocabulary,

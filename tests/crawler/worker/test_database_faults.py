@@ -13,12 +13,12 @@ from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from backend.db.session import DATABASE_UNAVAILABLE_ERRORS
-from backend.models.crawl_attempt import CrawlAttempt
-from backend.models.crawl_monitor import CrawlEvent
-from backend.models.crawler_frontier import CrawlTarget
-from backend.models.documents import Document
-from backend.models.source import Source
+from db.core.session import DATABASE_UNAVAILABLE_ERRORS
+from db.models.crawl_attempt import CrawlAttempt
+from db.models.crawl_monitor import CrawlEvent
+from db.models.crawler_frontier import CrawlTarget
+from db.models.documents import Document
+from db.models.source import Source
 from crawler.processing import ProcessedDocument
 from crawler.scheduler.repository import recover_expired_leases
 from crawler.worker.jobs import utility

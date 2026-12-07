@@ -17,9 +17,9 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models.robot_cache import RobotsCache
+from db.models.robot_cache import RobotsCache
+from config.crawler import DEFAULT_USER_AGENT
 from crawler.frontier.urls import normalize_url
-from crawler.config import DEFAULT_USER_AGENT
 from crawler.parser.sitemap import extract_robots_sitemaps
 
 

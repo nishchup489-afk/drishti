@@ -22,8 +22,8 @@ from time import perf_counter
 from rich.logging import RichHandler
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.db.session import DATABASE_UNAVAILABLE_ERRORS
-from indexer.config import IndexerConfig
+from db.core.session import DATABASE_UNAVAILABLE_ERRORS
+from config.indexer import IndexerConfig
 from indexer.vocabulary import drain_vocabulary_changes
 from indexer.schemas import IndexCandidate, IndexResult, IndexStatus
 from indexer.selector import select_index_candidates, select_removal_candidates
@@ -287,7 +287,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 async def _main(config: IndexerConfig, forever: bool) -> int:
-    from backend.db.session import SessionFactory, engine
+    from db.core.session import SessionFactory, engine
     from indexer.worker.heartbeat import IndexerMonitor
 
     try:
@@ -298,7 +298,7 @@ async def _main(config: IndexerConfig, forever: bool) -> int:
 
 
 def main() -> None:
-    from backend.core.shutdown import with_sigterm
+    from core.shutdown import with_sigterm
     args = parse_args()
     base = IndexerConfig.from_env()
     overrides = {

@@ -72,13 +72,13 @@ class FakeFetcher:
 
 async def seed(args) -> None:
     from sqlalchemy import delete, select, update
-    from backend.db.session import SessionFactory, engine
-    from backend.models import Document
-    from backend.models.crawl_attempt import CrawlAttempt
-    from backend.models.crawl_monitor import CrawlEvent
-    from backend.models.crawler_frontier import CrawlTarget
-    from backend.models.source import Source
-    from backend.schema.crawler_frontier import CrawlTargetCreate
+    from db.core.session import SessionFactory, engine
+    from db.models import Document
+    from db.models.crawl_attempt import CrawlAttempt
+    from db.models.crawl_monitor import CrawlEvent
+    from db.models.crawler_frontier import CrawlTarget
+    from db.models.source import Source
+    from db.schemas.crawler_frontier import CrawlTargetCreate
     from crawler.frontier.repository import enqueue_targets
 
     async with SessionFactory() as session, session.begin():
@@ -132,7 +132,7 @@ async def worker(args) -> int:
     except TimeoutError:
         pass
     finally:
-        from backend.db.session import engine
+        from db.core.session import engine
         await engine.dispose()
         fetcher.log.close()
     return 0
@@ -169,7 +169,7 @@ def summarize(log_path: str, args, seconds: float) -> dict:
 
 async def database_snapshot():
     from sqlalchemy import text
-    from backend.db.session import SessionFactory, engine
+    from db.core.session import SessionFactory, engine
     try:
         async with SessionFactory() as session:
             stats = (await session.execute(text("SELECT xact_commit, xact_rollback, tup_inserted, tup_updated FROM pg_stat_database WHERE datname=current_database()"))).mappings().one()

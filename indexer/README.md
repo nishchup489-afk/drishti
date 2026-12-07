@@ -16,7 +16,7 @@ The previous repository implementation expects two columns: existing `search_vec
 
 ```python
 from backend.db.session import SessionFactory
-from indexer.config import IndexerConfig
+from cofig.indexer import IndexerConfig
 from indexer.schemas import IndexCandidate
 from indexer.service import index_candidate, remove_candidate
 

@@ -8,7 +8,7 @@ The service owns no database transaction, SQL, worker loops, or retries.
 The writer owns the short, locked write transaction; a separate read session
 is used while preparing the document so expensive text processing holds no lock.
 
-Expected caller: indexer.worker.runner, using backend.db.session.SessionFactory.
+Expected caller: indexer.worker.runner, using db.core.session.SessionFactory.
 """
 
 from __future__ import annotations
@@ -19,13 +19,12 @@ from time import perf_counter
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from config.indexer import IndexerConfig
 from indexer.analyzer import analyze_index_document
 from indexer.builder import build_index_document, calculate_index_hash
-from indexer.config import IndexerConfig
 from indexer.errors import IndexDocumentError, StaleIndexSourceError
 from indexer.schemas import IndexCandidate, IndexResult, IndexStatus
 from indexer.vector import build_search_vectors
-from backend.search.categories import categorize
 from indexer.writer import persist_search_vectors, remove_search_index
 
 
@@ -74,10 +73,12 @@ async def index_candidate(
 
         indexed_hash = calculate_index_hash(document, config=config)
         analyzed = analyze_index_document(document, config=config)
-        vectors = replace(
-            build_search_vectors(analyzed, config=config),
-            category=categorize(document.canonical_url, document.document_type),
-        )
+        vectors = build_search_vectors(analyzed, config=config)
+        if config.categorizer is not None:
+            vectors = replace(
+                vectors,
+                category=config.categorizer(document.canonical_url, document.document_type),
+            )
 
     except StaleIndexSourceError as exc:
         return _result(candidate.document_id, IndexStatus.STALE, start, details=str(exc))

@@ -3,7 +3,7 @@ import logging
 
 from sqlalchemy import select
 
-from backend.models.crawler_frontier import CrawlTarget
+from db.models.crawler_frontier import CrawlTarget
 from crawler.scheduler.repository import fail_target
 from crawler.writer.attempts import close_abandoned_attempts
 
