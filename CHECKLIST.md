@@ -85,6 +85,13 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 - [ ] Put them in one module (`crawler/records.py`) with tests
 - **Done when:** fetch, parse and write stages pass these records instead of ad-hoc dicts.
 
+### 0.5 Crawl priority
+- [x] Call `calculate_priority()` from `_create_discovered_targets()` so discovered URLs stop defaulting to 0
+- [x] Inlink boost: `ON CONFLICT ... DO UPDATE SET priority = priority + k` in the enqueue upsert, only on queued rows
+- [x] `claim_targets` claims a host's targets by priority, with depth only breaking ties
+- [x] Offline and database tests for all three ([log](0-project-log/groundwork-0.5-crawl-priority.md))
+- **Done when:** a repeat-discovered or reference page is claimed ahead of a plain page at the same host.
+
 ---
 
 ## Phase 1: History

@@ -84,7 +84,7 @@ async def overlapping_claims(factory, limit):
         await second_session.close()
 
 
-async def drain(factory, workers, limit):
+async def drain(factory, source_ids, workers, limit):
     claimed, empty_with_work_left = [], 0
 
     async def worker():
@@ -96,9 +96,12 @@ async def drain(factory, workers, limit):
             if got:
                 continue
             # Only count rows nobody holds: a target locked by another
-            # worker's open claim is about to become leased.
+            # worker's open claim is about to become leased. Only this test's
+            # sources count: due rows of paused sources elsewhere in the shared
+            # database can never be claimed, and would keep workers looping.
             async with factory() as session, session.begin():
                 left = (await session.scalars(select(CrawlTarget.id).where(
+                    CrawlTarget.source_id.in_(source_ids),
                     CrawlTarget.state == "queued", CrawlTarget.next_fetch_at <= func.now(),
                 ).with_for_update(skip_locked=True))).all()
             if not left:
@@ -138,7 +141,7 @@ def test_overlapping_claims_never_take_the_same_host_twice():
 def test_parallel_workers_drain_without_duplicates_or_idle_claims(sources, per_source):
     async def run():
         async with database(sources, per_source) as (factory, source_ids):
-            claimed, empty_with_work_left = await drain(factory, workers=4, limit=5)
+            claimed, empty_with_work_left = await drain(factory, source_ids, workers=4, limit=5)
             assert len(claimed) == len(set(claimed)) == sources * per_source
             assert empty_with_work_left == 0
     asyncio.run(run())

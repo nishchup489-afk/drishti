@@ -15,6 +15,7 @@ to refresh this index as Markdown pages change.
 ## Project log
 
 - [Groundwork 0.1 — Repo independence](groundwork-0.1-repo-independence.md)
+- [Groundwork 0.5 — Crawl priority](groundwork-0.5-crawl-priority.md)
 
 ## Documentation
 

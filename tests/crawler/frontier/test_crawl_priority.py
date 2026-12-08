@@ -74,10 +74,12 @@ def test_enqueue_upsert_only_boosts_priority_of_queued_rows():
     assert asyncio.run(enqueue_targets(Session(), [target])) == 1
     upsert = statements[-1]
     sql = " ".join(str(upsert.compile(dialect=postgresql.dialect())).split())
-    assert "ON CONFLICT (source_id, normalized_url) DO UPDATE SET priority = (crawl_target.priority + %(priority_1)s)" in sql
+    assert "ON CONFLICT (source_id, normalized_url) DO UPDATE SET priority = (crawl_target.priority + %(priority_1)s" in sql
     # Nothing but priority is set, so state, schedule and lease cannot change.
-    assert sql.split("DO UPDATE SET", 1)[1].split("WHERE", 1)[0].count("=") == 1
-    assert "WHERE crawl_target.state = %(state_1)s AND crawl_target.id IS DISTINCT FROM excluded.discovered_from_id" in sql
+    set_clause, where_clause = sql.split("DO UPDATE SET", 1)[1].split("WHERE", 1)
+    assert set_clause.count("=") == 1
+    assert "crawl_target.state = %(state_1)s" in where_clause
+    assert "AND crawl_target.id IS DISTINCT FROM excluded.discovered_from_id" in where_clause
     assert "RETURNING crawl_target.xmax = 0" in sql
     params = upsert.compile(dialect=postgresql.dialect()).params
     assert params["priority_1"] == INLINK_PRIORITY_BOOST and params["state_1"] == "queued"
