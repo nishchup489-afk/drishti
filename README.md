@@ -2,6 +2,8 @@
 
 **An open-source, polite, history-aware web crawler.**
 
+[![CI](https://github.com/nishchup489-afk/drishti/actions/workflows/ci.yml/badge.svg)](https://github.com/nishchup489-afk/drishti/actions/workflows/ci.yml) [![Secret Scanning](https://github.com/nishchup489-afk/drishti/actions/workflows/secret-scanning.yml/badge.svg)](https://github.com/nishchup489-afk/drishti/actions/workflows/secret-scanning.yml)
+
 ![drishti logo](assets/logo.png)
 
 

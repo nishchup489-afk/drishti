@@ -54,9 +54,8 @@ from crawler.policy_and_politeness.shared_politeness import SharedPolitenessMana
 from db.core.session import DATABASE_UNAVAILABLE_ERRORS, SessionFactory, engine
 from db.schemas.crawler_frontier import CrawlTargetRead
 from crawler.scheduler.repository import claim_targets, recover_expired_leases
-from crawler.worker.telemetry import WorkerMonitor, active_targets, checkpoint
+from crawler.worker.telemetry import WorkerMonitor, active_targets
 from crawler.worker.recovery import recover_failed_claim
-from db.models.crawl_attempt import CrawlAttempt
 from sqlalchemy import func, select
 
 logger = logging.getLogger("crawler.worker.runner")

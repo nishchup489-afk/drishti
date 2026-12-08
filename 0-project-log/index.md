@@ -15,6 +15,7 @@ to refresh this index as Markdown pages change.
 ## Project log
 
 - [Groundwork 0.1 — Repo independence](groundwork-0.1-repo-independence.md)
+- [Groundwork 0.2 — CI](groundwork-0.2-ci.md)
 - [Groundwork 0.3 — Baseline harness](groundwork-0.3-baseline-harness.md)
 - [Groundwork 0.4 — Record types](groundwork-0.4-record-types.md)
 - [Groundwork 0.5 — Crawl priority](groundwork-0.5-crawl-priority.md)

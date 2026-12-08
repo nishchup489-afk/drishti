@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
-import re
 import sys
 import unittest
 from unittest.mock import patch
@@ -25,7 +24,6 @@ from unittest.mock import patch
 from colorama import Fore, Style, init
 from pydantic import ValidationError
 
-from crawler.parser.schemas import ParsedDocument, ParseResult
 from crawler.parser.schemas import ParsedDocument, ParseResult
 
 from crawler.processing.normalize.normalize import normalize_document

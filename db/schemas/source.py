@@ -1,6 +1,5 @@
 """Pydantic contracts for registered crawl sources."""
 
-from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field

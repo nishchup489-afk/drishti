@@ -68,10 +68,11 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 - [x] Give Developer’s Eye a separate read connection for search and dashboards. Route writes to Drishti-owned data through Drishti and rehearse the cutover on a copy before switching.
 
 ### 0.2 CI
-- [ ] GitHub Actions workflow: lint (ruff), type-check (mypy or pyright), `pytest tests/crawler`, `pytest tests/indexer`
-- [ ] Postgres service container for the integration tests
-- [ ] Secret scanning (copy `secret-scanning.yml` from Developer's Eye)
-- [ ] Status badge in the README
+- [x] GitHub Actions workflow: lint (ruff), type-check (mypy or pyright), `pytest tests/crawler`, `pytest tests/indexer` ([log](0-project-log/groundwork-0.2-ci.md))
+- [x] Postgres service container for the integration tests
+- [x] Secret scanning (copy `secret-scanning.yml` from Developer's Eye)
+- [x] Status badge in the README
+- [ ] Make the checks required on `main` (branch protection, a repository setting)
 - **Done when:** every PR runs the full suite automatically and must pass before merge.
 
 ### 0.3 Baseline numbers

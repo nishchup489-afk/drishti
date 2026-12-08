@@ -23,7 +23,6 @@ from indexer.analyzer import AnalyzedDocument, AnalyzedField, analyze_index_docu
 from indexer.vector import (
     SearchVectors,
     _empty_vector,
-    _validate_field,
     build_field_vector,
     build_search_vectors,
     combine_vectors,

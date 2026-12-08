@@ -12,11 +12,7 @@ resolves to the same hostname as the fetched page and does not downgrade HTTPS.
 
 from __future__ import annotations
 
-import re
-import unicodedata
-from urllib.parse import urljoin, urlsplit
 
-from crawler.frontier.urls import normalize_url
 from crawler.records import ParsedDocument
 from crawler.processing.schemas import NormalizedDocument
 from crawler.processing.normalize.utility import _canonical_url, _clean_body, _clean_code, _clean_short_text, _validate_source_url

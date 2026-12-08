@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install
+        run: |
+          pipx install poetry==2.3.4
+          poetry install --no-interaction
+      - name: Ruff
+        run: poetry run ruff check .
+      - name: Mypy (no new errors)
+        shell: bash
+        run: |
+          # Existing annotation debt is held at a fixed count. Lower the
+          # number as errors are fixed; a change that adds one fails here.
+          baseline=79
+          set +e
+          poetry run mypy crawler indexer db core config \
+            --ignore-missing-imports --explicit-package-bases --no-error-summary > mypy.txt
+          set -e
+          count=$(grep -c ": error:" mypy.txt || true)
+          echo "mypy errors: $count (allowed: $baseline)"
+          if [ "$count" -gt "$baseline" ]; then
+            cat mypy.txt
+            echo "::error::mypy reported $count errors, more than the baseline of $baseline"
+            exit 1
+          fi
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: drishti_ci_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/drishti_ci_test
+      TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/drishti_ci_test
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install
+        run: |
+          pipx install poetry==2.3.4
+          poetry install --no-interaction
+      - name: Migrate an empty database, down one and up again
+        run: |
+          poetry run alembic upgrade head
+          poetry run alembic downgrade -1
+          poetry run alembic upgrade head
+      - name: Crawler tests
+        run: poetry run pytest -q tests/crawler --ignore=tests/crawler/worker/test_live_pipeline.py
+      - name: Indexer tests
+        run: poetry run pytest -q tests/indexer

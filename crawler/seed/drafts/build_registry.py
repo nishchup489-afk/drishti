@@ -21,7 +21,12 @@ Reports (default to this script's folder):
 
 Use --out to write all outputs to the same directory.
 """
-import argparse, csv, json, math, os, re, sys
+import argparse
+import csv
+import json
+import os
+import re
+import sys
 from collections import Counter, defaultdict
 from posixpath import normpath
 from urllib.parse import urlsplit, unquote

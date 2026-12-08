@@ -11,7 +11,6 @@ Confidence values are heuristic scores, NOT calibrated probabilities.
 
 from __future__ import annotations
 
-import re
 from urllib.parse import urlsplit
 
 from crawler.processing.schemas import (
@@ -21,7 +20,6 @@ from crawler.processing.schemas import (
 )
 from .utility import _metadata_string, _on_domain, _topic_tags
 
-from .patterns import _TOPIC_PATTERNS
 from .title import _DOCUMENTATION_TITLE , _TUTORIAL_TITLE
 
 # Restrict topic tags to explicitly recognized developer technologies.

@@ -38,7 +38,9 @@ dev = [
     "pytest (>=9.1.1,<10.0.0)",
     "pytest-asyncio (>=1.4.1,<2.0.0)",
     "python-dotenv (>=1.2.2,<2.0.0)",
-    "colorama (>=0.4.6,<0.5.0)"
+    "colorama (>=0.4.6,<0.5.0)",
+    "ruff (>=0.17.6,<0.18.0)",
+    "mypy (>=2.4.1,<3.0.0)"
 ]
 
 [tool.pytest.ini_options]
@@ -46,3 +48,19 @@ asyncio_mode = "auto"
 testpaths = ["tests"]
 # Test files share basenames across folders (test_analyzer.py, test_repository.py).
 addopts = "--import-mode=importlib"
+
+[tool.ruff]
+target-version = "py314"
+extend-exclude = ["logs"]
+
+[tool.ruff.lint]
+# Error-level rules only: syntax, undefined names, unused and misplaced imports.
+# The codebase's compact one-line style (E701/E702/E731) is intentional.
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E701", "E702", "E731", "E741"]
+
+[tool.ruff.lint.per-file-ignores]
+# These modules set up sys.path, environment or optional imports before importing.
+"config/indexer.py" = ["E402"]
+"crawler/parser/html/__init__.py" = ["E402"]
+"tests/**" = ["E402"]

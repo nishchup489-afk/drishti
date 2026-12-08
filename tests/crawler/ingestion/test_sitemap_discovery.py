@@ -5,7 +5,6 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
 
 from crawler.frontier.scope import CrawlScope
 from crawler.parser.sitemap import extract_robots_sitemaps, parse_sitemap_resource

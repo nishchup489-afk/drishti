@@ -12,7 +12,7 @@ from __future__ import annotations
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from indexer.repository import (
-    delete_search_index,
+    delete_search_index,  # noqa: F401 (tests patch writer.delete_search_index)
     get_document_for_update,
     get_search_index,
     get_index_lexemes,

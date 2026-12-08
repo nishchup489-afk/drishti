@@ -46,7 +46,7 @@ from crawler.records import FetchRecord
 from crawler.worker.jobs.utility import _create_discovered_targets, _finalize
 from crawler.worker.jobs.resources import plan_response, parse_resource
 from crawler.writer.attempts import start_attempt
-from crawler.worker.telemetry import checkpoint, checkpoint_batch, event, pending_event
+from crawler.worker.telemetry import checkpoint, checkpoint_batch, event, pending_event  # noqa: F401 (tests patch jobs.checkpoint)
 from crawler.worker.recovery import recover_failed_claim
 
 logger = logging.getLogger(__name__)

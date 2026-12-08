@@ -11,7 +11,7 @@ from db.core.session import SessionFactory
 from db.models.source import Source
 from db.models.crawler_frontier import CrawlTarget
 
-from colorama import Fore , Back , init 
+from colorama import Fore , init 
 
 init(autoreset=True)
 

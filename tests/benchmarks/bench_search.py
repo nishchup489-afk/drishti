@@ -56,9 +56,7 @@ QUERIES = {
 
 
 async def seed(session_factory, count: int) -> None:
-    from sqlalchemy import bindparam, text
-    from sqlalchemy.dialects.postgresql import ARRAY
-    from sqlalchemy.types import Text
+    from sqlalchemy import text
 
     from db.models.source import Source
 
