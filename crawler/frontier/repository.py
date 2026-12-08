@@ -2,9 +2,9 @@
 Receive a database session and one validated target.
 Convert the Pydantic object into a dictionary using model_dump().
 Build a PostgreSQL INSERT statement using insert(CrawlTarget).
-Use on_conflict_do_nothing() to prevent duplicates.
-Use returning(CrawlTarget.id) to determine whether a row was inserted.
-Return True if inserted, otherwise False.
+On a duplicate (source_id, normalized_url), raise the existing queued
+target's priority by INLINK_PRIORITY_BOOST instead of inserting it again.
+Return how many rows were newly inserted (boosts are not counted).
 """
 
 
@@ -12,7 +12,7 @@ Return True if inserted, otherwise False.
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy import func, select
+from sqlalchemy import func, literal_column, select
 
 from db.models.crawler_frontier import CrawlTarget
 from db.models.source import Source
@@ -21,6 +21,12 @@ from crawler.frontier.scope import CrawlScope, DEFAULT_MAX_PAGES
 
 
 BATCH_SIZE = 500
+
+# Each repeat discovery of an already-queued URL adds this to its priority: a
+# cheap stand-in for Nutch's OPIC, where pages many others link to rise.
+# Path classes in calculate_priority() are 10 apart, so ten extra inlinks lift
+# a page one class.
+INLINK_PRIORITY_BOOST = 1
 
 
 async def enqueue_targets(
@@ -33,7 +39,8 @@ async def enqueue_targets(
     Insert multiple crawl targets into PostgreSQL.
 
     - Processes targets in batches of 500.
-    - Ignores duplicate (source_id, normalized_url) pairs.
+    - A duplicate (source_id, normalized_url) raises the queued row's
+      priority by INLINK_PRIORITY_BOOST in the same statement.
     - Returns the number of newly inserted targets.
     - Transaction management belongs to the caller.
         """
@@ -67,14 +74,16 @@ async def enqueue_targets(
         source_limit = min(max_pages, CrawlScope.from_config(config).max_pages)
         count = await session.scalar(select(func.count(CrawlTarget.id)).where(CrawlTarget.source_id == source_id))
         remaining = max(0, source_limit - count)
-        if not remaining:
-            continue
         candidates = [target for target in ordered_targets if target.source_id == source_id]
         existing = set((await session.scalars(select(CrawlTarget.normalized_url).where(
             CrawlTarget.source_id == source_id,
             CrawlTarget.normalized_url.in_([target.normalized_url for target in candidates]),
         ))).all())
-        bounded_targets.extend([target for target in candidates if target.normalized_url not in existing][:remaining])
+        # Known URLs cost no budget: they go through the upsert only to be
+        # boosted, even when the source is full. New URLs get what is left.
+        new = [target for target in candidates if target.normalized_url not in existing][:remaining]
+        kept = existing | {target.normalized_url for target in new}
+        bounded_targets.extend(target for target in candidates if target.normalized_url in kept)
     ordered_targets = bounded_targets
 
     inserted_count = 0
@@ -87,20 +96,27 @@ async def enqueue_targets(
             for target in batch
         ]
 
+        stmt = insert(CrawlTarget).values(dataset)
         stmt = (
-            insert(CrawlTarget)
-            .values(dataset)
-            .on_conflict_do_nothing(
+            stmt.on_conflict_do_update(
                 index_elements=[
                     CrawlTarget.source_id,
                     CrawlTarget.normalized_url,
-                ]
+                ],
+                # Only priority changes: state, schedule, lease and failures
+                # are untouched, so a boost never re-queues anything. Leased,
+                # blocked and disabled rows are not boosted, and a page that
+                # links to itself does not boost itself.
+                set_={"priority": CrawlTarget.priority + INLINK_PRIORITY_BOOST},
+                where=(CrawlTarget.state == "queued")
+                & CrawlTarget.id.is_distinct_from(stmt.excluded.discovered_from_id),
             )
-            .returning(CrawlTarget.id)
+            # xmax is 0 only on a freshly inserted row, not on an updated one.
+            .returning(literal_column("crawl_target.xmax = 0"))
         )
 
         result = await session.execute(stmt)
-        inserted_count += len(result.scalars().all())
+        inserted_count += sum(1 for inserted in result.scalars().all() if inserted)
 
     return inserted_count
 

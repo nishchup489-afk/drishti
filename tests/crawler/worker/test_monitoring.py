@@ -45,7 +45,7 @@ class Session:
     def add(self, value): self.events.append(value)
 
 
-@pytest.mark.parametrize("scenario", ["stored", "noindex", "http404", "mime", "parse_error", "process_error", "blocked", "not_modified", "store_error"])
+@pytest.mark.parametrize("scenario", ["stored", "noindex", "http404", "mime", "parse_error", "process_error", "blocked", "not_modified", "empty", "store_error"])
 def test_real_parser_pipeline_checkpoints(monkeypatch, scenario):
     async def run():
         now = datetime.now(timezone.utc)
@@ -58,7 +58,7 @@ def test_real_parser_pipeline_checkpoints(monkeypatch, scenario):
         fetched = FetchResult(decision=RobotsDecision.DENY if scenario == "blocked" else RobotsDecision.ALLOW,
             reason="Test policy", requested_url=target.fetch_url, final_url=target.fetch_url,
             status_code=404 if scenario == "http404" else 304 if scenario == "not_modified" else 200,
-            headers=headers, body=body)
+            headers=headers, body=b"" if scenario == "empty" else body)
         monkeypatch.setattr(jobs.PolicyCoordinator, "fetch", AsyncMock(return_value=fetched))
         monkeypatch.setattr(jobs, "start_attempt", AsyncMock(return_value=11))
         checkpoints = []
@@ -84,6 +84,10 @@ def test_real_parser_pipeline_checkpoints(monkeypatch, scenario):
         args = final.call_args.kwargs
         assert checkpoints[0][0:2] == ("FETCH", "running")
         assert args["measurements"]["fetch_success"] == (scenario not in {"http404", "blocked"})
+        fetch_snapshot = checkpoints[1][2]
+        assert fetch_snapshot["pages_fetched"] == int(scenario not in {"http404", "blocked", "not_modified", "empty"})
+        assert datetime.fromisoformat(fetch_snapshot["fetch_finished_at"]).tzinfo == timezone.utc
+        assert args["measurements"]["documents_stored"] == 0
         if scenario in {"stored", "store_error"}:
             assert args["measurements"]["parsed"] is True
             assert args["measurements"]["accepted"] == 1
@@ -110,13 +114,18 @@ def test_atomic_storage_events_and_dedup(monkeypatch, decision):
         results = [target, now] if decision == "stale" else [target, now, True, previous, 99 if decision == "duplicate" else None]
         session = Session(results)
         monkeypatch.setattr(utility, "complete_target", AsyncMock(return_value=True))
-        monkeypatch.setattr(utility, "store_document", AsyncMock(return_value=DocumentWriteResult(42, True)))
+        monkeypatch.setattr(utility, "store_document", AsyncMock(
+            return_value=DocumentWriteResult(42, True, decision != "unchanged"),
+        ))
         monkeypatch.setattr(utility, "finish_attempt", AsyncMock(return_value=True))
         result = await utility._finalize(session_factory=lambda: session, target_id=1, source_id=1,
             expected_lease_until=lease, attempt_id=11, action="complete", outcome="success", message="Processed",
             http_status=200, body_bytes=500, retry_after_seconds=None, interval_seconds=60,
             parsed=SimpleNamespace(discovered_links=[], documents=[]), processed=ProcessingResult(source_url=document.url, documents=(document,)),
             targets=[], elapsed=.25, measurements={"version": 1, "stored": 0})
+        assert utility.finish_attempt.call_args.kwargs["telemetry"]["documents_stored"] == int(
+            decision not in {"stale", "unchanged"}
+        )
         if decision == "stale":
             utility.store_document.assert_not_awaited()
             assert result.outcome == "stale"

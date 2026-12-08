@@ -65,7 +65,7 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 - [x] Move Drishti-owned models, database settings, session setup, and Alembic migrations into Drishti. Include indexer vocabulary and monitoring tables.
 - [x] Remove the backend path dependency, regenerate the lockfile, and document standalone setup.
 - [x] Verify install, migration, pytest, and a live crawl plus indexing in a clean checkout without Developer’s Eye installed.
-- [ ] Give Developer’s Eye a separate read connection for search and dashboards. Route writes to Drishti-owned data through Drishti and rehearse the cutover on a copy before switching.
+- [x] Give Developer’s Eye a separate read connection for search and dashboards. Route writes to Drishti-owned data through Drishti and rehearse the cutover on a copy before switching.
 
 ### 0.2 CI
 - [ ] GitHub Actions workflow: lint (ruff), type-check (mypy or pyright), `pytest tests/crawler`, `pytest tests/indexer`

@@ -8,6 +8,15 @@ Persists stage events and worker heartbeats and exposes them through backend-own
 
 Reviewed against `facd333` on 2026-11-02. “Active” means implementation exists, not that it is integrated into every caller or production-verified.
 
+## Daily throughput
+
+The [crawler report](../../crawler/worker/reporting.py) reports both daily counts for UTC calendar days.
+
+- **Pages fetched** counts allowed page-target fetches that return a 2xx response with a body. The fetch timestamp determines the day. A later parse or storage failure leaves the fetch count intact. Conditional `304` responses, empty bodies, and sitemap, feed, and API fetches contribute zero.
+- **Documents stored** counts committed inserts and changes to stored document data. The attempt’s finalization timestamp determines the day. Unchanged sightings, provenance-only updates, filtered content, and rolled-back writes contribute zero. One feed or API fetch can store several documents.
+
+The report uses `null` in JSON and `N/A` in text when a day has no recorded value for that metric.
+
 ## Code
 
 - [`crawler/src/crawler/worker/telemetry.py`](../../../crawler/src/crawler/worker/telemetry.py)
@@ -31,8 +40,9 @@ The identified decisions for this feature are indexed above. Record new decision
 
 ## Rules for future changes
 
-- Use batched CPU checkpoints and terminal-only successful summaries per ADR-0055;
-  failed/blocked checkpoints retain partial diagnostics.
+- Use batched CPU checkpoints. Keep received fetches and failure diagnostics in
+  the attempt summary so they survive a failed finalization. Record document
+  counts with the terminal write transaction.
 
 - Separate operational write commands into a new design and permission model.
 - Keep secrets server-side and report status meanings explicit.

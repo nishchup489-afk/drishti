@@ -19,6 +19,7 @@ from crawler.policy_and_politeness.host_policy import is_allowed_host
 from crawler.policy_and_politeness.robots_policy import USER_AGENT
 from crawler.processing.normalize.normalize import normalize_document
 from crawler.processing.schemas import ProcessingResult, SkipReason
+from crawler.scheduler.priority import calculate_priority
 from crawler.scheduler.repository import complete_target, fail_target
 from crawler.worker.jobs.schemas import JobOutcome, JobResult, TargetAction
 from crawler.worker.jobs.constants import _AGENT_SCOPE, _DIRECTIVE_SPLIT, _RETRY_AFTER_CAP_SECONDS
@@ -132,12 +133,19 @@ def _create_discovered_targets(
         depth = 0 if is_seed else parent_depth + 1
         if depth > scope.max_depth or (link.kind == "page" and not scope.allows(normalized, depth)):
             continue
+        # is_seed above only resets depth. A discovered link is never a source
+        # seed, so it is ranked by its kind and path, never at seed priority.
+        try:
+            priority = calculate_priority(normalized, kind=link.kind)
+        except ValueError:
+            continue
         seen.add(normalized)
         output.append(CrawlTargetCreate(
             source_id=source_id,
             fetch_url=normalized,
             normalized_url=normalized,
             kind=link.kind,
+            priority=priority,
             discovered_from_id=target_id,
             depth=depth,
         ))
@@ -227,7 +235,7 @@ async def _apply_noindex(session, parsed, processed):
 
 
 async def _store_processed_documents(session, processed, *, source_id, target_id, attempt_id, measurements):
-    documents_saved = skipped = 0
+    documents_saved = documents_stored = skipped = 0
     # Serialize observations of the same identity/hash across workers.
     lock_keys = sorted({key for d in processed.documents for key in
                         ("canonical:" + d.canonical_url, "content:" + d.content_hash)})
@@ -258,9 +266,10 @@ async def _store_processed_documents(session, processed, *, source_id, target_id
             skipped += 1
         else:
             documents_saved += 1
+        documents_stored += int(stored.content_changed)
         measurements["documents"].append({"id": document_id, "decision": decision,
                                            "duplicate_of": duplicate, "canonical_url": document.canonical_url})
-    return documents_saved, skipped
+    return documents_saved, documents_stored, skipped
 
 
 async def _transition_target(session, *, action, target_id, expected_lease_until, interval_seconds, retry_after_seconds):
@@ -328,13 +337,14 @@ async def _finalize(
     Lease ownership is checked twice: first with FOR UPDATE, then inside
     scheduler's conditional UPDATE. If it was lost, no documents/links write.
     """
-    documents_saved = 0
+    documents_saved = documents_stored = 0
     links_enqueued = 0
     skipped = len(processed.skipped) if processed else 0
     discovered = len(parsed.discovered_links) if parsed else 0
     storage_started = time.perf_counter()
     measurements = dict(measurements or {})
     measurements["documents"] = []
+    measurements["documents_stored"] = 0
 
     async with session_factory() as session:
         async with session.begin():
@@ -413,14 +423,15 @@ async def _finalize(
                 
                 await _apply_noindex(session, parsed, processed)
 
-                documents_saved, kept_existing = await _store_processed_documents(
+                documents_saved, documents_stored, kept_existing = await _store_processed_documents(
                     session, processed, source_id=source_id, target_id=target_id,
                     attempt_id=attempt_id, measurements=measurements)
                 skipped += kept_existing
                 if targets:
                     links_enqueued = await enqueue_targets(session, targets, max_pages=max_pages)
 
-            measurements.update(stored=documents_saved, links_discovered=discovered,
+            measurements.update(stored=documents_saved, documents_stored=documents_stored,
+                                links_discovered=discovered,
                                 links_enqueued=links_enqueued, storage_ms=round((time.perf_counter() - storage_started) * 1000, 2),
                                 result=outcome, reason=message, target_action=action)
             event(session, attempt_id, "STORE", "persisted" if documents_saved else "not_stored",

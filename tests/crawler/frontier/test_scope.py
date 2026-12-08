@@ -41,7 +41,8 @@ def test_duplicate_urls_do_not_use_remaining_budget_and_lock_precedes_count():
             self.calls.append(sql)
             if sql.startswith('INSERT'):
                 self.inserted = [value for key, value in statement.compile().params.items() if key.startswith('normalized_url')]
-                return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [42]))
+                # RETURNING xmax = 0: 'a' already existed and was boosted, 'b' is new.
+                return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [False, True]))
         async def scalar(self, statement):
             if 'source.config' in str(statement): return {'max_pages': 10}
             self.calls.append('COUNT')
@@ -53,12 +54,14 @@ def test_duplicate_urls_do_not_use_remaining_budget_and_lock_precedes_count():
     assert asyncio.run(enqueue_targets(session, targets, max_pages=10)) == 1
     assert 'pg_advisory_xact_lock' in session.calls[0]
     assert session.calls[1] == 'COUNT'
-    assert session.inserted == ['https://example.com/b']
+    # The known URL 'a' rides along only to be boosted; 'c' is over budget.
+    assert session.inserted == ['https://example.com/a', 'https://example.com/b']
 
 
 def test_full_source_does_not_insert_more_urls():
     class Session:
         async def execute(self, statement): assert 'pg_advisory_xact_lock' in str(statement)
         async def scalar(self, statement): return {'max_pages': 10} if 'source.config' in str(statement) else 10
+        async def scalars(self, statement): return SimpleNamespace(all=lambda: [])
     target = CrawlTargetCreate(source_id=1, fetch_url='https://example.com', normalized_url='https://example.com/')
     assert asyncio.run(enqueue_targets(Session(), [target], max_pages=10)) == 0

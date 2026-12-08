@@ -6,7 +6,7 @@
 
 
  Drishti fetches pages, remembers every version of them, and tells you what changed, when, and what each page said before.
-Drishti is the crawler behind [Developer's Eye](https://developers-eye.vercel.app), a developer-focused search engine. Drishti 1.0 powers it today. Drishti 2.0 is in active development, building on 1.0's codebase rather than replacing it.
+Drishti is a standalone, general-purpose web crawler. [Developer's Eye](https://developers-eye.vercel.app), a developer-focused search engine, uses Drishti 1.0 to crawl coding-related content. Drishti 2.0 is in active development, building on 1.0's codebase rather than replacing it.
 
 > **Status:** 1.0 is stable and running in production. 2.0 started on Nov 26, 2026. Everything marked 🛠 below is planned, not shipped.
 
@@ -181,19 +181,31 @@ This schema is a proposal, not an implemented API.
 
 ## Getting started
 
-Requires Python 3.14+, Poetry, and a PostgreSQL database. Create an empty database named `drishti`, copy [the database settings template](config/.env.example) to `config/.env`, and set `DATABASE_URL` for that database. The migration installs PostgreSQL's `pg_trgm` extension for the vocabulary index.
+The standalone setup requires Python 3.14+, Poetry, and PostgreSQL. Create an empty database named `drishti`. Install the dependencies from `poetry.lock` and copy the [database settings template](config/.env.example).
 
 ```bash
 git clone https://github.com/nishchup489-afk/drishti.git
 cd drishti
 poetry install
+cp config/.env.example config/.env
+```
+
+In PowerShell, use `Copy-Item config/.env.example config/.env` for the copy step. Set `DATABASE_URL` in `config/.env` to the new database. The migration enables PostgreSQL's `pg_trgm` extension for vocabulary search.
+
+```bash
 poetry run alembic upgrade head
+```
 
-# Crawler
+Enable the sources you want by setting `is_enabled` to `true` in [`config/sources/`](config/sources/). Bootstrap the frontier and start a crawler worker.
+
+```bash
 poetry run python -m crawler.main bootstrap                 # register sources, queue start URLs
-poetry run python -m crawler.worker.runner --forever --concurrency 2
+poetry run python -m crawler.worker.runner --balanced       # see Modes below
+```
 
-# Indexer
+Start the indexer in a second terminal from the repository root.
+
+```bash
 poetry run python -m indexer.worker.runner --forever --batch-size 100 --concurrency 2 --poll-seconds 10
 ```
 
@@ -205,9 +217,34 @@ Commands:
 | `crawler.main discover` | Find initial crawl targets (sitemaps, feeds) |
 | `crawler.main bootstrap` | Both of the above |
 | `crawler.worker.runner --forever` | Run a crawl worker |
+| `crawler.worker.runner --balanced` | Run crawl workers with a [mode](#modes) |
 | `indexer.worker.runner --forever` | Run an indexing worker |
 
-Before bootstrapping an empty database, set `is_enabled` to `true` for the sources you want to crawl in [`config/sources/`](config/sources/). Exported environment variables take precedence over the database settings in `config/.env`.
+Exported environment variables take precedence over the database settings in `config/.env`.
+
+### Modes
+
+A mode is a named set of crawler settings. Pass one flag instead of six:
+
+```bash
+poetry run python -m crawler.worker.runner --balanced
+```
+
+| Mode | Use it when |
+|---|---|
+| `--balanced` | Default for normal crawls. 4+ cores, hundreds of hosts |
+| `--low-end` | 2 cores, 4 GB, a laptop or small VM |
+| `--polite` | Sites return 429, 403 or challenge pages |
+| `--slow-sites` | Typical responses take 1–2 s |
+| `--focused` | One large site or a handful of hosts |
+| `--max` | 8+ cores and 300+ busy hosts |
+| `--dev` | Debugging and reading logs (today's defaults) |
+
+A mode runs with `--forever` unless you also pass `--once`. A flag you type wins over the mode, so `--balanced --concurrency 60` keeps everything else from balanced. With no mode and no flags the runner uses its old defaults. `--workers`, `--db-pool-size` and `--db-max-overflow` set the process count and the per-worker database pool without environment variables.
+
+When a run needs more than one worker or a different database pool, the runner becomes a supervisor. It starts one child runner per worker with `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` set, passes on SIGTERM, and exits with the worst child exit code. Ctrl+C reaches every process in the console, so each worker stops cleanly. On Windows a terminated child is killed outright; its claimed URLs come back when their lease expires.
+
+At startup each process logs a `RUN CONFIG` line with the resolved values and warns about settings that run slow: batch below 5, batch above concurrency, `--source-id` with `--forever`, and a run that needs close to Postgres `max_connections` (workers × (pool + overflow) + 10). The numbers behind each mode, the sizing formulas and the benchmark evidence are in [the recommended settings](config/docs/recommended_settings.md). The presets live in `RUN_MODES` in [`config/crawler.py`](config/crawler.py).
 
 ### Existing Developer's Eye databases
 

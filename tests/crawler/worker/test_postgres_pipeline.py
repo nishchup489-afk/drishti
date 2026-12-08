@@ -333,6 +333,8 @@ def test_structured_resources_commit_documents_targets_and_attempts(monkeypatch,
                 attempt = await session.get(CrawlAttempt, result.attempt_id)
                 assert attempt.finished_at is not None and attempt.outcome == "success"
                 assert attempt.telemetry["resource_kind"] == kind
+                assert attempt.telemetry["pages_fetched"] == 0
+                assert attempt.telemetry["documents_stored"] == result.documents_saved
                 child, = (await session.scalars(select(CrawlTarget).where(CrawlTarget.discovered_from_id == target.id))).all()
                 assert child.kind == ("page" if kind == "sitemap" else kind)
                 assert child.depth == (0 if kind == "sitemap" else 1)
@@ -885,6 +887,24 @@ async def crawl_url(factory, source_id, url):
     return await process_job(target, session_factory=factory, politeness_manager=PolitenessManager(min_interval_seconds=0))
 
 
+def test_unchanged_recrawl_counts_fetch_but_no_document_write(monkeypatch):
+    install_fetch(monkeypatch)
+
+    async def run():
+        async with database() as (factory, source_id):
+            url = f"https://example.com/docs/{uuid4().hex}"
+            await add_targets(factory, source_id, (url, "page"))
+            for documents_stored in (1, 0):
+                result = await crawl_url(factory, source_id, url)
+                assert result.outcome == "success"
+                async with factory() as session:
+                    attempt = await session.get(CrawlAttempt, result.attempt_id)
+                assert attempt.telemetry["pages_fetched"] == 1
+                assert attempt.telemetry["documents_stored"] == documents_stored
+
+    asyncio.run(run())
+
+
 async def article(factory):
     async with factory() as session:
         return await session.scalar(select(Document).where(Document.canonical_url == ARTICLE))
@@ -1046,17 +1066,22 @@ def test_batched_progress_is_durable_and_terminal_summary_is_written_once():
             target = (await claim(factory, source_id))[0]
             async with factory() as session, session.begin():
                 attempt_id = await start_attempt(session, target.id, lease_until=target.lease_until)
+            fetch_snapshot = {
+                "pages_fetched": 1, "documents_stored": 0,
+                "fetch_finished_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await checkpoint_batch(factory, attempt_id, [("FETCH", "success", {})], fetch_snapshot)
             await checkpoint_batch(factory, attempt_id, [
                 ("PARSE", "success", {"documents": 1}),
                 ("PROCESS", "accepted", {"accepted": 1}),
             ], {"parsed": True})
             async with factory() as session:
                 attempt = await session.get(CrawlAttempt, attempt_id)
-                assert attempt.finished_at is None and attempt.telemetry is None
+                assert attempt.finished_at is None and attempt.telemetry == fetch_snapshot
                 events = (await session.execute(select(CrawlEvent.stage).where(
                     CrawlEvent.attempt_id == attempt_id).order_by(CrawlEvent.id))).scalars().all()
-                assert events == ["PARSE", "PROCESS"]
-            failure = {"parsed": True, "error_category": "process"}
+                assert events == ["FETCH", "PARSE", "PROCESS"]
+            failure = {**fetch_snapshot, "parsed": True, "error_category": "process"}
             await checkpoint_batch(factory, attempt_id, [("PROCESS", "failed", {"error": "failed"})], failure)
             async with factory() as session:
                 assert (await session.get(CrawlAttempt, attempt_id)).telemetry == failure
@@ -1066,4 +1091,51 @@ def test_batched_progress_is_durable_and_terminal_summary_is_written_once():
             async with factory() as session:
                 attempt = await session.get(CrawlAttempt, attempt_id)
                 assert attempt.finished_at is not None and attempt.telemetry == summary
+    asyncio.run(run())
+
+
+def test_daily_report_separates_fetch_time_from_document_storage():
+    from crawler.worker.reporting import build_report, format_text_report
+
+    async def run():
+        async with database() as (factory, source_id):
+            await seed(factory, source_id, 1)
+            target, = await claim(factory, source_id)
+            midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            store_time = midnight - timedelta(days=20) + timedelta(seconds=1)
+            fetch_time = store_time - timedelta(seconds=2)
+            legacy_time = fetch_time - timedelta(days=1)
+            zero_time = store_time + timedelta(days=1)
+
+            async with factory() as session, session.begin():
+                session.add_all([
+                    CrawlAttempt(crawl_target_id=target.id, started_at=legacy_time,
+                                 finished_at=legacy_time, outcome="success", telemetry={"stored": 5}),
+                    CrawlAttempt(crawl_target_id=target.id, started_at=fetch_time,
+                                 finished_at=store_time, outcome="success", telemetry={
+                                     "fetch_finished_at": fetch_time.isoformat(), "pages_fetched": 1,
+                                     "documents_stored": 2,
+                                 }),
+                    CrawlAttempt(crawl_target_id=target.id, started_at=fetch_time,
+                                 telemetry={"fetch_finished_at": fetch_time.isoformat(),
+                                            "pages_fetched": 1, "documents_stored": 0}),
+                    CrawlAttempt(crawl_target_id=target.id, started_at=zero_time,
+                                 finished_at=zero_time, outcome="not_modified", telemetry={
+                                     "fetch_finished_at": zero_time.isoformat(), "pages_fetched": 0,
+                                     "documents_stored": 0,
+                                 }),
+                ])
+            async with factory() as session:
+                report = await build_report(session, days=24)
+
+            daily = {
+                row["date"]: (row["pages_fetched"], row["documents_stored"])
+                for row in report["daily_attempts"]
+            }
+            assert daily[legacy_time.date().isoformat()] == (None, None)
+            assert daily[fetch_time.date().isoformat()] == (2, None)
+            assert daily[store_time.date().isoformat()] == (None, 2)
+            assert daily[zero_time.date().isoformat()] == (0, 0)
+            assert "pages_fetched=2  documents_stored=N/A" in format_text_report(report)
+
     asyncio.run(run())

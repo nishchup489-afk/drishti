@@ -11,7 +11,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import DateTime, and_, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.core.session import SessionFactory, engine
@@ -44,6 +44,16 @@ def _utc(value: datetime | None) -> str | None:
 def _percentage(numerator: int, denominator: int) -> float | None:
     """Return None rather than an invented 0% when there is no sample."""
     return round(100 * numerator / denominator, 2) if denominator else None
+
+
+async def _daily_metric(session: AsyncSession, since: datetime, timestamp, value) -> dict[date, int]:
+    day = func.date(func.timezone("UTC", timestamp))
+    rows = (await session.execute(
+        select(day, func.sum(value))
+        .where(timestamp >= since, value.is_not(None))
+        .group_by(day)
+    )).all()
+    return dict(rows)
 
 
 async def build_report(
@@ -232,7 +242,17 @@ async def build_report(
         row.day: (int(row.attempts), int(row.successful), int(row.failed), int(row.blocked))
         for row in daily_rows
     }
-    daily: list[dict[str, int | str]] = []
+    fetch_finished_at = func.coalesce(
+        cast(CrawlAttempt.telemetry["fetch_finished_at"].astext, DateTime(timezone=True)),
+        CrawlAttempt.finished_at,
+    )
+    pages_by_day = await _daily_metric(
+        session, since, fetch_finished_at, CrawlAttempt.telemetry["pages_fetched"].as_integer(),
+    )
+    documents_by_day = await _daily_metric(
+        session, since, CrawlAttempt.finished_at, CrawlAttempt.telemetry["documents_stored"].as_integer(),
+    )
+    daily: list[dict[str, int | str | None]] = []
     for step in range(days):
         day = first_day + timedelta(days=step)
         attempts, success, failed, blocked = by_day.get(day, (0, 0, 0, 0))
@@ -242,6 +262,8 @@ async def build_report(
             "successful": success,
             "failed": failed,
             "blocked": blocked,
+            "pages_fetched": pages_by_day.get(day),
+            "documents_stored": documents_by_day.get(day),
         })
 
     # ------------------------------------------------------------------
@@ -457,9 +479,13 @@ def format_text_report(report: dict[str, Any]) -> str:
         "DAILY ATTEMPTS (UTC)",
     ]
     for day in report["daily_attempts"]:
+        pages_fetched = day["pages_fetched"]
+        documents_stored = day["documents_stored"]
         lines.append(
             f"  {day['date']}  attempts={day['attempts']}  "
-            f"success={day['successful']}  failed={day['failed']}  blocked={day['blocked']}"
+            f"success={day['successful']}  failed={day['failed']}  blocked={day['blocked']}  "
+            f"pages_fetched={pages_fetched if pages_fetched is not None else 'N/A'}  "
+            f"documents_stored={documents_stored if documents_stored is not None else 'N/A'}"
         )
 
     lines.extend(["", "TOP SOURCES (BY FRONTIER TARGET COUNT)"])

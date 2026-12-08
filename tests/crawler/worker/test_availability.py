@@ -56,7 +56,9 @@ def test_successful_observation_restores_document_availability():
     document = process_document(ParsedDocument(url='https://example.com/docs', title='Python', body='Useful Python documentation.'))
     statements = []
     class Session:
-        async def scalar(self, query): statements.append(query); return 42
+        async def execute(self, query):
+            statements.append(query)
+            return SimpleNamespace(one_or_none=lambda: SimpleNamespace(id=42, content_changed=False))
     assert asyncio.run(upsert_document(Session(), document, source_id=1, crawl_target_id=1)) == 42
     sql = str(statements[0].compile(dialect=postgresql.dialect()))
     assert 'is_available =' in sql and 'unavailable_at =' in sql and 'unavailable_http_status =' in sql

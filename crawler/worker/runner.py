@@ -25,6 +25,13 @@ Examples (from repository root after setting PYTHONPATH):
     python -m crawler.worker.runner --once
     python -m crawler.worker.runner --once --batch-size 5 --concurrency 2
     python -m crawler.worker.runner --forever --poll-seconds 10
+    python -m crawler.worker.runner --balanced                  # preset; implies --forever
+    python -m crawler.worker.runner --balanced --concurrency 60 # typed flags beat the preset
+
+A mode that needs several workers or a different database pool makes this
+process a supervisor: it starts one child runner per worker with
+DB_POOL_SIZE/DB_MAX_OVERFLOW set, because db.core.session builds the engine at
+import time. Presets live in config.crawler.RUN_MODES.
 """
 
 from __future__ import annotations
@@ -40,7 +47,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from config.crawler import RunnerConfig
+from config.crawler import MAX_MODE_SPARE_CORES, RUN_MODES, RunnerConfig
 from config.crawler_logging import setup_logging
 from crawler.policy_and_politeness.politeness_policy import DEFAULT_MIN_INTERVAL_SECONDS
 from crawler.policy_and_politeness.shared_politeness import SharedPolitenessManager
@@ -315,20 +322,287 @@ async def _run_worker(
     return 1 if report.failed else 0
 
 
-def parse_args() -> argparse.Namespace:
+def build_parser() -> argparse.ArgumentParser:
+    """Tunable flags default to None, so a typed value can be told from a mode's value."""
     parser = argparse.ArgumentParser(description="Developer's Eye frontier worker")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--once", action="store_true", help="Claim and run one batch (default)")
-    mode.add_argument("--forever", action="store_true", help="Continuously poll for jobs")
-    parser.add_argument("--batch-size", type=int, default=5)
-    parser.add_argument("--concurrency", type=int, default=2)
-    parser.add_argument("--lease-seconds", type=int, default=300)
-    parser.add_argument("--job-timeout-seconds", type=int, default=240)
-    parser.add_argument("--poll-seconds", type=float, default=1.0)
-    parser.add_argument("--min-interval-seconds", type=float, default=DEFAULT_MIN_INTERVAL_SECONDS)
+    run = parser.add_mutually_exclusive_group()
+    run.add_argument("--once", action="store_true", help="Claim and run one batch (default without a mode)")
+    run.add_argument("--forever", action="store_true", help="Continuously poll for jobs (default with a mode)")
+    preset = parser.add_mutually_exclusive_group()
+    for name in RUN_MODES:
+        preset.add_argument(f"--{name}", dest="mode", action="store_const", const=name,
+                            help=f"Use the {name} preset (config/docs/recommended_settings.md)")
+    parser.add_argument("--workers", type=int, default=None, help="Runner processes to start")
+    parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--concurrency", type=int, default=None)
+    parser.add_argument("--lease-seconds", type=int, default=None)
+    parser.add_argument("--job-timeout-seconds", type=int, default=None)
+    parser.add_argument("--poll-seconds", type=float, default=None)
+    parser.add_argument("--min-interval-seconds", type=float, default=None, help="Per-host politeness gap")
+    parser.add_argument("--db-pool-size", type=int, default=None, help="Overrides DB_POOL_SIZE")
+    parser.add_argument("--db-max-overflow", type=int, default=None, help="Overrides DB_MAX_OVERFLOW")
     parser.add_argument("--source-id", type=int, default=None)
     parser.add_argument("--log-level", default="INFO", choices=("DEBUG", "INFO", "WARNING", "ERROR"))
-    return parser.parse_args()
+    return parser
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    return build_parser().parse_args(argv)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedRun:
+    """What a runner invocation will actually do, after flags, mode and defaults."""
+
+    mode: str  # a RUN_MODES name, or "custom" when no mode flag was given
+    config: RunnerConfig
+    min_interval_seconds: float
+    workers: int
+    db_pool_size: int
+    db_max_overflow: int
+    # The pool differs from the one db.core.session built at import time.
+    pool_changed: bool
+    warnings: tuple[str, ...]
+
+    @property
+    def needs_supervisor(self) -> bool:
+        return self.workers > 1 or self.pool_changed
+
+    @property
+    def connections_needed(self) -> int:
+        return self.workers * (self.db_pool_size + self.db_max_overflow) + CONNECTION_HEADROOM
+
+    def as_dict(self) -> dict[str, Any]:
+        config = self.config
+        return {
+            "mode": self.mode, "workers": self.workers, "concurrency": config.concurrency,
+            "batch_size": config.batch_size, "min_interval_seconds": self.min_interval_seconds,
+            "poll_seconds": config.poll_seconds, "lease_seconds": config.lease_seconds,
+            "job_timeout_seconds": config.job_timeout_seconds, "source_id": config.source_id,
+            "forever": config.forever, "db_pool_size": self.db_pool_size,
+            "db_max_overflow": self.db_max_overflow, "connections_needed": self.connections_needed,
+        }
+
+
+# Connections kept free for the indexer, migrations and an admin shell.
+CONNECTION_HEADROOM = 10
+# Below 5, a worker cannot claim fast enough (batch 1 measured 4.7 pages/s).
+MIN_USEFUL_BATCH_SIZE = 5
+
+
+def resolve_run(
+    args: argparse.Namespace,
+    *,
+    cpu_count: int,
+    current_pool: tuple[int, int],
+) -> ResolvedRun:
+    """Merge typed flags over the mode over RunnerConfig defaults. Pure: no I/O.
+
+    current_pool is (DB_POOL_SIZE, DB_MAX_OVERFLOW) as db.core.session read them.
+    Raises ValueError for an invalid combination.
+    """
+    preset = RUN_MODES[args.mode] if args.mode else None
+    defaults = RunnerConfig()
+
+    def pick(flag: Any, from_mode: Any, default: Any) -> Any:
+        if flag is not None:
+            return flag
+        return from_mode if preset is not None else default
+
+    if preset is None:
+        mode_workers = None
+    elif preset.workers is None:
+        mode_workers = max(1, cpu_count - MAX_MODE_SPARE_CORES)
+    else:
+        mode_workers = preset.workers
+
+    workers = pick(args.workers, mode_workers, 1)
+    db_pool_size = pick(args.db_pool_size, preset and preset.db_pool_size, current_pool[0])
+    db_max_overflow = pick(args.db_max_overflow, preset and preset.db_max_overflow, current_pool[1])
+    min_interval = pick(args.min_interval_seconds, preset and preset.min_interval_seconds,
+                        DEFAULT_MIN_INTERVAL_SECONDS)
+    if workers < 1:
+        raise ValueError("workers must be >= 1")
+    if db_pool_size < 1:
+        raise ValueError("db_pool_size must be >= 1")
+    if db_max_overflow < 0:
+        raise ValueError("db_max_overflow must be >= 0")
+    if min_interval <= 0:
+        raise ValueError("min_interval_seconds must be positive")
+
+    config = RunnerConfig(
+        batch_size=pick(args.batch_size, preset and preset.batch_size, defaults.batch_size),
+        concurrency=pick(args.concurrency, preset and preset.concurrency, defaults.concurrency),
+        # Modes keep the default lease and deadline.
+        lease_seconds=defaults.lease_seconds if args.lease_seconds is None else args.lease_seconds,
+        job_timeout_seconds=(defaults.job_timeout_seconds if args.job_timeout_seconds is None
+                             else args.job_timeout_seconds),
+        poll_seconds=pick(args.poll_seconds, preset and preset.poll_seconds, defaults.poll_seconds),
+        source_id=args.source_id,
+        # A mode means a crawl: run forever unless --once says otherwise.
+        forever=args.forever or (preset is not None and not args.once),
+    )
+
+    warnings: list[str] = []
+    if config.batch_size < MIN_USEFUL_BATCH_SIZE:
+        warnings.append(f"batch_size={config.batch_size} is below {MIN_USEFUL_BATCH_SIZE}; "
+                        "a worker cannot claim fast enough (about 5 pages/s at most)")
+    if config.batch_size > config.concurrency:
+        warnings.append(f"batch_size={config.batch_size} is above concurrency={config.concurrency}; "
+                        "it has no effect, the claim is capped at free slots")
+    if config.source_id is not None and config.forever:
+        warnings.append(f"source_id={config.source_id} with --forever crawls one source, "
+                        "so the run is limited to that source's host speed")
+
+    return ResolvedRun(
+        mode=args.mode or "custom",
+        config=config,
+        min_interval_seconds=float(min_interval),
+        workers=workers,
+        db_pool_size=db_pool_size,
+        db_max_overflow=db_max_overflow,
+        pool_changed=(db_pool_size, db_max_overflow) != tuple(current_pool),
+        warnings=tuple(warnings),
+    )
+
+
+# Warn once the run would use this share of Postgres max_connections.
+CONNECTION_WARN_RATIO = 0.8
+
+
+def connection_warning(needed: int, max_connections: int) -> str | None:
+    if needed > max_connections:
+        return (f"this run needs {needed} Postgres connections but max_connections={max_connections}; "
+                "workers will time out waiting for connections. Lower --workers or the pool, or raise max_connections")
+    if needed >= max_connections * CONNECTION_WARN_RATIO:
+        return (f"this run needs {needed} of {max_connections} Postgres connections; "
+                "little room is left for the indexer and other clients")
+    return None
+
+
+async def check_connection_budget(needed: int) -> None:
+    """Read max_connections once at startup and warn if the run comes close to it."""
+    from sqlalchemy import text
+
+    try:
+        async with asyncio.timeout(10):
+            async with engine.connect() as connection:
+                max_connections = int(await connection.scalar(text("SHOW max_connections")))
+    except (*DATABASE_UNAVAILABLE_ERRORS, TimeoutError) as exc:
+        logger.warning("Could not read Postgres max_connections (%s: %s); this run needs %s connections",
+                       type(exc).__name__, exc, needed)
+        return
+    finally:
+        await engine.dispose()
+    warning = connection_warning(needed, max_connections)
+    if warning:
+        logger.warning("RUN CONFIG %s", warning)
+
+
+def log_run_config(resolved: ResolvedRun) -> None:
+    config = resolved.config
+    logger.info(
+        "RUN CONFIG concurrency=%s batch=%s gap=%ss poll=%ss lease=%ss timeout=%ss source=%s "
+        "forever=%s db_pool=%s+%s workers=%s mode=%s connections=%s",
+        config.concurrency, config.batch_size, resolved.min_interval_seconds, config.poll_seconds,
+        config.lease_seconds, config.job_timeout_seconds, config.source_id, config.forever,
+        resolved.db_pool_size, resolved.db_max_overflow, resolved.workers, resolved.mode,
+        resolved.connections_needed,
+    )
+    for warning in resolved.warnings:
+        logger.warning("RUN CONFIG %s", warning)
+
+
+# Set in the environment of every child a supervisor starts.
+SUPERVISED_ENV = "DRISHTI_SUPERVISED_WORKER"
+
+
+def child_arguments(resolved: ResolvedRun, log_level: str) -> list[str]:
+    """Plain flags, no mode: the child runs exactly one worker with these values."""
+    config = resolved.config
+    arguments = [
+        "--forever" if config.forever else "--once",
+        "--workers", "1",
+        "--concurrency", str(config.concurrency),
+        "--batch-size", str(config.batch_size),
+        "--lease-seconds", str(config.lease_seconds),
+        "--job-timeout-seconds", str(config.job_timeout_seconds),
+        "--poll-seconds", str(config.poll_seconds),
+        "--min-interval-seconds", str(resolved.min_interval_seconds),
+        "--log-level", log_level,
+    ]
+    if config.source_id is not None:
+        arguments += ["--source-id", str(config.source_id)]
+    return arguments
+
+
+def child_environment(resolved: ResolvedRun) -> dict[str, str]:
+    """The pool travels by environment, so the child's engine is built with it at import."""
+    import os
+    from pathlib import Path
+
+    root = str(Path(__file__).resolve().parents[2])
+    python_path = os.environ.get("PYTHONPATH")
+    return {
+        **os.environ,
+        "DB_POOL_SIZE": str(resolved.db_pool_size),
+        "DB_MAX_OVERFLOW": str(resolved.db_max_overflow),
+        "PYTHONPATH": root if not python_path else os.pathsep.join([root, python_path]),
+        SUPERVISED_ENV: "1",
+    }
+
+
+def worst_exit_code(codes: list[int]) -> int:
+    """0 only if every child exited 0. A child killed by signal N counts as 128 + N."""
+    normalized = [128 - code if code < 0 else code for code in codes]
+    return max(normalized, default=0)
+
+
+def supervise(resolved: ResolvedRun, log_level: str, *, popen: Callable[..., Any] | None = None) -> int:
+    """Start one child runner per worker, pass on SIGTERM, wait for all of them.
+
+    Ctrl+C reaches every process in the console (POSIX process group, Windows
+    console), so each child shuts itself down; the supervisor only keeps waiting.
+    On Windows terminate() is a hard kill: the child's leased targets are not
+    released and come back when their lease expires.
+    """
+    import signal
+    import subprocess
+
+    start = popen or subprocess.Popen
+    command = [sys.executable, "-m", "crawler.worker.runner", *child_arguments(resolved, log_level)]
+    environment = child_environment(resolved)
+    children: list[Any] = []
+    try:
+        for _ in range(resolved.workers):
+            children.append(start(command, env=environment))
+    except BaseException:
+        for child in children:
+            child.terminate()
+        raise
+    logger.info("SUPERVISOR started workers=%s pids=%s", len(children), [child.pid for child in children])
+
+    def forward(signum: int, frame: Any) -> None:
+        logger.info("SUPERVISOR forwarding signal=%s to %s workers", signum, len(children))
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+
+    previous = signal.signal(signal.SIGTERM, forward)
+    codes: list[int] = []
+    try:
+        for child in children:
+            while True:
+                try:
+                    codes.append(child.wait())
+                    break
+                except KeyboardInterrupt:
+                    logger.info("SUPERVISOR interrupted; waiting for workers to stop")
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    exit_code = worst_exit_code(codes)
+    logger.info("SUPERVISOR stopped exit_codes=%s exit=%s", codes, exit_code)
+    return exit_code
 
 
 def load_job_handler() -> JobHandler:
@@ -409,24 +683,41 @@ async def _main(config: RunnerConfig, *, min_interval_seconds: float = DEFAULT_M
     )
 
 
-if __name__ == "__main__":
-    args = parse_args()
+def run_async(coroutine: Awaitable[Any]) -> Any:
+    if sys.platform == "win32":
+        return asyncio.run(coroutine, loop_factory=lambda: asyncio.SelectorEventLoop(selectors.SelectSelector()))
+    return asyncio.run(coroutine)
+
+
+def cli(argv: list[str] | None = None) -> int:
+    import os
+    from db.core.session import settings as database_settings
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        resolved = resolve_run(
+            args,
+            cpu_count=os.cpu_count() or 1,
+            current_pool=(database_settings.db_pool_size, database_settings.db_max_overflow),
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
 
     setup_logging(args.log_level)
-    config = RunnerConfig(
-        batch_size=args.batch_size,
-        concurrency=args.concurrency,
-        lease_seconds=args.lease_seconds,
-        job_timeout_seconds=args.job_timeout_seconds,
-        poll_seconds=args.poll_seconds,
-        source_id=args.source_id,
-        forever=args.forever,
-    )
-    if sys.platform == "win32":
-        exit_code = asyncio.run(
-            main(config, min_interval_seconds=args.min_interval_seconds),
-            loop_factory=lambda: asyncio.SelectorEventLoop(selectors.SelectSelector()),
-        )
-    else:
-        exit_code = asyncio.run(main(config, min_interval_seconds=args.min_interval_seconds))
-    raise SystemExit(exit_code)
+    log_run_config(resolved)
+    supervised = os.environ.get(SUPERVISED_ENV) == "1"
+    if supervised and resolved.needs_supervisor:
+        # A child must run as one worker on the pool it was given; anything else would respawn forever.
+        logger.error("RUN CONFIG a supervised worker resolved to workers=%s db_pool=%s+%s; refusing to spawn",
+                     resolved.workers, resolved.db_pool_size, resolved.db_max_overflow)
+        return 2
+    if not supervised:
+        run_async(check_connection_budget(resolved.connections_needed))
+    if resolved.needs_supervisor:
+        return supervise(resolved, args.log_level)
+    return run_async(main(resolved.config, min_interval_seconds=resolved.min_interval_seconds))
+
+
+if __name__ == "__main__":
+    raise SystemExit(cli())

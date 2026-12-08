@@ -22,6 +22,7 @@ from db.models.source import Source
 from crawler.processing import ProcessedDocument
 from crawler.scheduler.repository import recover_expired_leases
 from crawler.worker.jobs import utility
+from crawler.worker.telemetry import checkpoint
 from crawler.writer.attempts import start_attempt
 
 
@@ -75,6 +76,9 @@ def finalize_arguments(db):
 
 async def test_connection_lost_in_finalize_rolls_back_and_the_lease_recovers(db, monkeypatch):
     monkeypatch.setattr(utility, "_noindex_urls", lambda parsed, processed: set())
+    fetch_snapshot = {"fetch_finished_at": datetime.now(timezone.utc).isoformat(),
+                      "pages_fetched": 1, "documents_stored": 0}
+    await checkpoint(db.factory, db.attempt_id, "FETCH", "success", measurements=fetch_snapshot)
     real_finish = utility.finish_attempt
 
     async def finish_after_losing_connection(session, *args, **kwargs):
@@ -93,6 +97,7 @@ async def test_connection_lost_in_finalize_rolls_back_and_the_lease_recovers(db,
         documents = await session.scalar(select(func.count(Document.id)).where(Document.source_id == db.source_id))
     assert (target.state, target.lease_until, target.failure_count) == ("leased", db.lease, 0)
     assert attempt.finished_at is None and attempt.outcome is None
+    assert attempt.telemetry == fetch_snapshot
     assert documents == 0, "the document write must roll back with the target transition"
 
     # The worker is gone. Once its lease expires the reaper puts the target back.
@@ -106,6 +111,8 @@ async def test_connection_lost_in_finalize_rolls_back_and_the_lease_recovers(db,
         attempt = await session.get(CrawlAttempt, db.attempt_id)
     assert (target.state, target.lease_until, target.failure_count) == ("queued", None, 1)
     assert attempt.outcome == "failed" and attempt.finished_at is not None
+    assert attempt.telemetry["pages_fetched"] == 1
+    assert attempt.telemetry["documents_stored"] == 0
 
 
 async def test_pool_replaces_connections_killed_while_idle(db):

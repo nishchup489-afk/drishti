@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import Text, and_, case, cast, func, or_, update
+from sqlalchemy import Text, and_, case, cast, func, or_, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -61,6 +61,7 @@ def _page_may_replace(incoming_body, source_id: int):
 class DocumentWriteResult:
     document_id: int
     content_selected: bool
+    content_changed: bool
 
 
 async def store_document(
@@ -115,6 +116,7 @@ async def store_document(
         },
     }
 
+    observed_at = func.statement_timestamp()
     statement = insert(Document).values(
         source_id=source_id,
         last_crawl_target_id=crawl_target_id,
@@ -127,9 +129,9 @@ async def store_document(
         metadata_=metadata,
         content_hash=document.content_hash,
         published_at=document.published_at,
-        last_seen_at=func.clock_timestamp(),
+        last_seen_at=observed_at,
         is_available=True,
-        updated_at=func.clock_timestamp(),
+        updated_at=observed_at,
     )
 
     incoming = statement.excluded
@@ -169,6 +171,13 @@ async def store_document(
         content_metadata(Document.metadata_).is_distinct_from(content_metadata(incoming["metadata"])),
     )
 
+    # A content write sets both timestamps to the same value. An unchanged
+    # observation leaves updated_at strictly earlier, even within one microsecond.
+    update_observed_at = func.greatest(
+        incoming.last_seen_at,
+        Document.last_seen_at,
+        Document.updated_at + text("interval '1 microsecond'"),
+    )
     structured = is_structured_record(document.metadata)
     statement = (
         statement.on_conflict_do_update(
@@ -187,39 +196,40 @@ async def store_document(
                 Document.metadata_: merged_metadata,
                 "content_hash": incoming.content_hash,
                 "published_at": incoming.published_at,
-                "last_seen_at": func.clock_timestamp(),
+                "last_seen_at": update_observed_at,
                 "is_available": True,
                 "unavailable_at": None,
                 "unavailable_http_status": None,
                 "updated_at": case(
-                    (changed, func.clock_timestamp()),
+                    (changed, update_observed_at),
                     else_=Document.updated_at,
                 ),
             },
         )
-        .returning(Document.id)
+        .returning(Document.id, (Document.updated_at == Document.last_seen_at).label("content_changed"))
     )
 
-    saved_id = await session.scalar(statement)
-    selected = saved_id is not None
-    if saved_id is None:
-        # The conflict row was kept. Removed pages stay as they were last seen.
-        saved_id = await session.scalar(
-            update(Document)
-            .where(Document.canonical_url == document.canonical_url)
-            .values(
-                metadata_=Document.metadata_.op("||")(
-                    func.jsonb_build_object("acquisition_provenance", provenance)),
-                last_seen_at=case(
-                    (Document.is_available.is_(True), func.clock_timestamp()),
-                    else_=Document.last_seen_at,
-                ),
-            )
-            .returning(Document.id)
+    written = (await session.execute(statement)).one_or_none()
+    if written is not None:
+        return DocumentWriteResult(written.id, True, written.content_changed)
+
+    # The conflict row was kept. Removed pages stay as they were last seen.
+    saved_id = await session.scalar(
+        update(Document)
+        .where(Document.canonical_url == document.canonical_url)
+        .values(
+            metadata_=Document.metadata_.op("||")(
+                func.jsonb_build_object("acquisition_provenance", provenance)),
+            last_seen_at=case(
+                (Document.is_available.is_(True), func.clock_timestamp()),
+                else_=Document.last_seen_at,
+            ),
         )
+        .returning(Document.id)
+    )
     if saved_id is None:
         raise RuntimeError("Database did not return a document ID")
-    return DocumentWriteResult(saved_id, selected)
+    return DocumentWriteResult(saved_id, False, False)
 
 
 async def upsert_document(session: AsyncSession, document: ProcessedDocument, *,

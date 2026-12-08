@@ -5,10 +5,11 @@ against PostgreSQL, with DNS and HTTP replaced by an in-process fake. Every fake
 request start and end is logged, then merged across processes to measure the
 true aggregate rate and every per-host politeness violation.
 
-Usage (from crawler/):
+Usage (from the repository root; no PYTHONPATH needed):
     BENCH_DATABASE_URL=postgresql+asyncpg://.../name_with_test \
     python tests/benchmarks/fake_web_load.py --workers 4 --concurrency 20 \
         --hosts 20 --pages 300 --gap 0.5 --latency-ms 80 --seconds 30
+    python tests/benchmarks/fake_web_load.py --balanced --hosts 400 --pages 125 --latency-ms 500 --seconds 40
 
 The database must be migrated, disposable, and have "test" in its name. Only
 rows of sources named fakeweb-* are created and removed.
@@ -31,6 +32,9 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 from bench_safety import benchmark_database_url
+
+# Mirrors config.crawler.RUN_MODES; the parser is built before the repository is importable.
+RUN_MODE_NAMES = ("balanced", "low-end", "polite", "slow-sites", "focused", "max", "dev")
 
 WORDS = ("async await python rust kernel socket buffer thread module package index query "
          "vector cache schema lexer parser token stream router client server deploy").split()
@@ -119,8 +123,8 @@ async def worker(args) -> int:
 
     coordinator.PolicyCoordinator._approved_ips = fake_dns
     fetcher = FakeFetcher(args.log, args.latency_ms / 1000, args.throttle_every)
-    config = runner.RunnerConfig(batch_size=args.concurrency, concurrency=args.concurrency,
-                                 forever=True, poll_seconds=0.2)
+    config = runner.RunnerConfig(batch_size=args.batch_size, concurrency=args.concurrency,
+                                 forever=True, poll_seconds=args.poll_seconds)
     if hasattr(runner, "build_job_handler"):
         handler = runner.build_job_handler(min_interval_seconds=args.gap, fetcher=fetcher)
     else:  # baseline: the in-process limiter
@@ -180,13 +184,51 @@ async def database_snapshot():
         await engine.dispose()
 
 
+def resolve_benchmark(args) -> dict:
+    """Fill untyped flags from the mode (the runner's own resolver) or the benchmark defaults.
+
+    Returns the values the workers will run with, for the report.
+    """
+    from crawler.worker import runner
+    from db.core.session import settings
+
+    current_pool = (settings.db_pool_size, settings.db_max_overflow)
+    if args.mode is None:
+        args.workers = 1 if args.workers is None else args.workers
+        args.concurrency = 10 if args.concurrency is None else args.concurrency
+        args.batch_size = args.concurrency if args.batch_size is None else args.batch_size
+        args.poll_seconds = 0.2 if args.poll_seconds is None else args.poll_seconds
+        args.gap = 0.5 if args.gap is None else args.gap
+        return {"mode": "benchmark", "workers": args.workers, "concurrency": args.concurrency,
+                "batch_size": args.batch_size, "min_interval_seconds": args.gap,
+                "poll_seconds": args.poll_seconds, "db_pool_size": current_pool[0],
+                "db_max_overflow": current_pool[1]}
+    flags = argparse.Namespace(
+        mode=args.mode, workers=args.workers, concurrency=args.concurrency, batch_size=args.batch_size,
+        poll_seconds=args.poll_seconds, min_interval_seconds=args.gap, lease_seconds=None,
+        job_timeout_seconds=None, db_pool_size=None, db_max_overflow=None, source_id=None,
+        forever=True, once=False)
+    resolved = runner.resolve_run(flags, cpu_count=os.cpu_count() or 1, current_pool=current_pool)
+    args.workers, args.concurrency = resolved.workers, resolved.config.concurrency
+    args.batch_size, args.poll_seconds = resolved.config.batch_size, resolved.config.poll_seconds
+    args.gap = resolved.min_interval_seconds
+    return resolved.as_dict()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--workers", type=int, default=1)
-    parser.add_argument("--concurrency", type=int, default=10)
+    preset = parser.add_mutually_exclusive_group()
+    for name in RUN_MODE_NAMES:
+        preset.add_argument(f"--{name}", dest="mode", action="store_const", const=name,
+                            help=f"Run with the crawler's {name} preset; typed flags still win")
+    # None = not typed: the mode's value, or the benchmark default without a mode.
+    parser.add_argument("--workers", type=int, default=None)
+    parser.add_argument("--concurrency", type=int, default=None)
+    parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--poll-seconds", type=float, default=None)
     parser.add_argument("--hosts", type=int, default=10)
     parser.add_argument("--pages", type=int, default=200)
-    parser.add_argument("--gap", type=float, default=0.5)
+    parser.add_argument("--gap", type=float, default=None)
     parser.add_argument("--latency-ms", type=float, default=80)
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--throttle-every", type=int, default=0)
@@ -200,7 +242,10 @@ def main() -> int:
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
     os.environ["DATABASE_URL"] = url
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+    # The repository root first, so `config` is the config/ package even when
+    # PYTHONPATH points somewhere else (crawler/ has its own config.py).
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    run_config = None if args.worker else resolve_benchmark(args)
 
     def run(coroutine):
         if sys.platform == "win32":
@@ -217,12 +262,16 @@ def main() -> int:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         log = os.path.join(folder, "requests.jsonl")
         forward = [str(item) for pair in (
-            ("--concurrency", args.concurrency), ("--gap", args.gap), ("--latency-ms", args.latency_ms),
+            ("--concurrency", args.concurrency), ("--batch-size", args.batch_size),
+            ("--poll-seconds", args.poll_seconds), ("--gap", args.gap), ("--latency-ms", args.latency_ms),
             ("--seconds", args.seconds), ("--throttle-every", args.throttle_every), ("--log", log),
         ) for item in pair]
         started = time.time()
+        # The pool travels by environment: each worker builds its engine at import.
+        environment = {**os.environ, "DB_POOL_SIZE": str(run_config["db_pool_size"]),
+                       "DB_MAX_OVERFLOW": str(run_config["db_max_overflow"])}
         processes = [subprocess.Popen([sys.executable, __file__, "--worker", *forward],
-                                      stdout=subprocess.DEVNULL) for _ in range(args.workers)]
+                                      stdout=subprocess.DEVNULL, env=environment) for _ in range(args.workers)]
         for process in processes:
             try:
                 process.wait(timeout=args.seconds + 60)
@@ -232,7 +281,7 @@ def main() -> int:
         time.sleep(0.2)
         report = summarize(log, args, time.time() - started)
         after = run(database_snapshot())
-        report.update(worker_exit_codes=[process.returncode for process in processes],
+        report.update(run_config=run_config, worker_exit_codes=[process.returncode for process in processes],
                       database_before=before, database_after=after,
                       committed_transactions=after['xact_commit'] - before['xact_commit'],
                       updated_tuples=after['tup_updated'] - before['tup_updated'])

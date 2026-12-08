@@ -18,6 +18,7 @@ import asyncio
 import random
 
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from sqlalchemy.exc import DBAPIError
 from crawler.worker.jobs.schemas import JobOutcome, JobResult, TargetAction
 from sqlalchemy import func, select
@@ -204,7 +205,8 @@ async def process_job(
             attempt_id = await start_attempt(session, target_id, lease_until=lease)
 
     measurements = {"version": 1, "fetch_success": False, "parsed": False,
-                    "accepted": 0, "skipped": [], "stored": 0, "documents": []}
+                    "accepted": 0, "skipped": [], "stored": 0, "documents": [],
+                    "pages_fetched": 0, "documents_stored": 0}
     await checkpoint(session_factory, attempt_id, "FETCH", "running",
                      {"url": url}, measurements)
 
@@ -238,13 +240,20 @@ async def process_job(
             # connection is ever held while waiting on a remote server.
             fetch_started = time.perf_counter()
             fetched: FetchResult = await coordinator.fetch(ShortTransactions(session_factory), url)
+            response_has_success_status = (
+                fetched.decision == RobotsDecision.ALLOW
+                and fetched.status_code is not None
+                and 200 <= fetched.status_code < 300
+            )
 
             measurements.update(
                 fetch_ms=round((time.perf_counter() - fetch_started) * 1000, 2),
                 final_url=fetched.final_url, redirects=list(fetched.redirect_chain),
                 content_type=_header(fetched.headers, "content-type"),
-                fetch_success=fetched.decision == RobotsDecision.ALLOW and fetched.status_code is not None
-                and (200 <= fetched.status_code < 300 or fetched.status_code == 304),
+                fetch_finished_at=datetime.now(timezone.utc).isoformat(),
+                pages_fetched=int(kind == "page" and response_has_success_status and bool(fetched.body)),
+                fetch_success=response_has_success_status
+                or (fetched.decision == RobotsDecision.ALLOW and fetched.status_code == 304),
             )
             await checkpoint(session_factory, attempt_id, "FETCH",
                              "success" if measurements["fetch_success"] else "blocked" if fetched.decision == RobotsDecision.DENY else "failed",

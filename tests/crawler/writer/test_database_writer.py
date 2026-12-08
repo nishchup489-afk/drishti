@@ -36,7 +36,7 @@ from db.models.source import Source
 from crawler.parser.schemas import ParsedDocument
 from crawler.processing import process_document
 from crawler.writer.attempts import start_attempt, finish_attempt
-from crawler.writer.documents import upsert_document
+from crawler.writer.documents import store_document, upsert_document
 
 try:
     from colorama import Fore, Style, just_fix_windows_console
@@ -304,9 +304,11 @@ def test_document_insert_and_unchanged_recrawl():
 
             note("First crawl: INSERT document")
             async with session.begin():
-                doc_id = await upsert_document(
+                first = await store_document(
                     session, document, source_id=source.id, crawl_target_id=target.id
                 )
+            doc_id = first.document_id
+            assert first.content_changed
             async with session.begin():
                 saved = await session.get(Document, doc_id)
                 await session.refresh(saved)
@@ -322,10 +324,11 @@ def test_document_insert_and_unchanged_recrawl():
 
             note("Second crawl, same data: UPSERT without changing updated_at")
             async with session.begin():
-                second_id = await upsert_document(
+                second = await store_document(
                     session, document, source_id=source.id, crawl_target_id=target.id
                 )
-            assert second_id == doc_id
+            assert second.document_id == doc_id
+            assert second.content_selected and not second.content_changed
             async with session.begin():
                 saved = await session.get(Document, doc_id)
                 await session.refresh(saved)
@@ -359,10 +362,10 @@ def test_changed_content_updates_existing_document():
 
             note("Changed body/hash should UPDATE, not INSERT")
             async with session.begin():
-                updated_id = await upsert_document(
+                updated = await store_document(
                     session, second, source_id=source.id, crawl_target_id=target.id
                 )
-            assert updated_id == doc_id
+            assert updated.document_id == doc_id and updated.content_changed
             async with session.begin():
                 saved = await session.get(Document, doc_id)
                 await session.refresh(saved)
@@ -393,9 +396,10 @@ def test_metadata_only_change_counts_as_update():
 
             note("Metadata changes even when content_hash stays the same")
             async with session.begin():
-                await upsert_document(
+                updated = await store_document(
                     session, second, source_id=source.id, crawl_target_id=target.id
                 )
+            assert updated.content_changed
             async with session.begin():
                 saved = await session.get(Document, doc_id)
                 await session.refresh(saved)
