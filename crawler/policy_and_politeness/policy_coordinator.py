@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -51,6 +50,7 @@ from crawler.policy_and_politeness.robots_policy import (
     evaluate_robots_policy,
 )
 from crawler.fetcher.schemas import OneHopFetcher, OneHopResponse
+from crawler.records import FetchRecord
 from crawler.fetcher.errors import (
     ResponseTooLargeError,
     FetcherSecurityError,
@@ -66,18 +66,8 @@ class HostNotAllowedError(ValueError):
 
 
 
-@dataclass(frozen=True, slots=True)
-class FetchResult:
-    decision: RobotsDecision
-    reason: str
-    requested_url: str
-    final_url: str
-    redirect_chain: tuple[str, ...] = ()
-    status_code: int | None = None
-    headers: dict[str, str] = field(default_factory=dict)
-    body: bytes = b""
-    retry_after_seconds: float | None = None
-    sitemap_urls: tuple[str, ...] = ()
+# Keep the former import path for callers that construct fetch responses.
+FetchResult = FetchRecord
 
 
 def _header(headers: Mapping[str, str], name: str) -> str | None:
@@ -204,7 +194,7 @@ class PolicyCoordinator:
         ) as exc:
             raise RobotsFetchError("Safe robots.txt retrieval failed") from exc
 
-    async def fetch(self, session: AsyncSession, url: str) -> FetchResult:
+    async def fetch(self, session: AsyncSession, url: str) -> FetchRecord:
         """Run policies for one frontier URL, following only checked redirects.
 
         ALLOW means a response was retrieved, not necessarily HTTP 200.
@@ -215,11 +205,11 @@ class PolicyCoordinator:
         try:
             tracker = RedirectTracker(url, max_redirects=self.max_redirects)
         except (RedirectPolicyError, TypeError) as exc:
-            return FetchResult(
-                RobotsDecision.DENY,
-                f"Invalid URL: {exc}",
-                str(requested_url),
-                str(requested_url),
+            return FetchRecord(
+                decision=RobotsDecision.DENY,
+                reason=f"Invalid URL: {exc}",
+                requested_url=str(requested_url),
+                final_url=str(requested_url),
             )
 
         history = [tracker.current_url]
@@ -231,8 +221,8 @@ class PolicyCoordinator:
             *,
             response: OneHopResponse | None = None,
             retry_after_seconds: float | None = None,
-        ) -> FetchResult:
-            return FetchResult(
+        ) -> FetchRecord:
+            return FetchRecord(
                 decision=decision,
                 reason=reason,
                 requested_url=requested_url,

@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from crawler.parser.schemas import DiscoveredLink
 from crawler.policy_and_politeness.host_policy import is_allowed_host
 from crawler.policy_and_politeness.robots_policy import RobotsDecision
+from crawler.records import FetchRecord
 from crawler.worker.jobs.constants import _HTML_MEDIA_TYPES
 from crawler.worker.jobs.schemas import JobOutcome, TargetAction
 from crawler.worker.jobs.utility import _add_x_robots, _x_robots_directives
@@ -17,7 +18,7 @@ class ResponsePlan:
     parseable: bool = False
 
 
-def plan_response(fetched, *, kind, allowed_hosts, scope, depth):
+def plan_response(fetched: FetchRecord, *, kind, allowed_hosts, scope, depth):
     status = fetched.status_code
     if fetched.decision == RobotsDecision.DENY:
         return ResponsePlan("block", "blocked", fetched.reason)
@@ -45,7 +46,7 @@ def plan_response(fetched, *, kind, allowed_hosts, scope, depth):
     return ResponsePlan("complete", "success", fetched.reason, True)
 
 
-def parse_resource(*, parser, kind, fetched, content_type, allowed_hosts, scope,
+def parse_resource(*, parser, kind, fetched: FetchRecord, content_type, allowed_hosts, scope,
                    api_options, follow_entry_links, discover_sitemaps):
     parsed = parser(url=fetched.final_url, content=fetched.body, content_type=content_type,
                     **({"options": api_options} if kind == "api" else {}))

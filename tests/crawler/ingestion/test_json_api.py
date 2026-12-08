@@ -82,7 +82,7 @@ def test_stack_exchange_record_keeps_license_metadata_and_unix_date():
     document, = result.documents
     assert document.published_at.isoformat() == "2023-11-14T22:13:20+00:00"
     assert document.metadata["license"] == "CC BY-SA 3.0"
-    assert document.metadata["score"] == 12 and document.metadata["tags"] == ["python", "asyncio"]
+    assert document.metadata["score"] == 12 and document.metadata["tags"] == ("python", "asyncio")
     assert "missing" not in document.metadata
     assert document.metadata["ingestion_format"] == "json_api"
 

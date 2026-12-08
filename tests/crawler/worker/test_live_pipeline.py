@@ -129,7 +129,7 @@ def _add_response_robots(parsed: ParseResult, headers: Mapping[str, str]) -> Par
         else:
             previous = []
         metadata["robots_directives"] = [*previous, *extra]
-        documents.append(replace(doc, metadata=metadata))
+        documents.append(doc.model_copy(update={"metadata": metadata}))
     return replace(parsed, documents=tuple(documents))
 
 

@@ -499,7 +499,7 @@ A unittest suite with a Colorama runner when run directly (`python crawler/tests
 | `test_does_not_mutate_source_metadata` | Changing the normalized metadata (including nested dicts) does not affect the source document. |
 | `test_rejects_invalid_source_urls` | `ftp:`, credentialed, space-containing, and relative URLs raise `ValueError`. |
 | `test_rejects_wrong_input_type` | A non-`ParsedDocument` input raises `TypeError`. |
-| `test_rejects_bad_code_block_types` | A non-string code block raises `TypeError`. |
+| `test_rejects_bad_code_block_types` | A non-string code block is rejected with `ValidationError` when the `ParsedDocument` record is built, before normalization. |
 
 ##### Test02Classification (`classify_document`)
 
@@ -553,7 +553,7 @@ Each URL check also asserts the method starts with `rules:` and confidence is be
 | `test_whitespace_only_body_is_skipped` | A whitespace-only body skips with `EMPTY_CONTENT`. |
 | `test_code_only_page_is_accepted` | An empty body with code blocks is processed. |
 | `test_invalid_url_becomes_skipped_document` | A `file://` URL skips with `INVALID_URL` instead of raising. |
-| `test_malformed_body_becomes_processing_error` | A non-string body skips with `PROCESSING_ERROR`. |
+| `test_malformed_body_is_rejected_by_the_record` | A non-string body is rejected with `ValidationError` when the `ParsedDocument` record is built, so it never reaches the processor. |
 | `test_processes_multiple_documents_independently` | In a batch of four, a noindex and an empty document are skipped while two are processed, and the GitHub issue is classified as `ISSUE`. |
 | `test_empty_parse_result_is_valid` | An empty parse result gives empty documents and skipped tuples. |
 | `test_source_url_is_preserved` | The result keeps the parse result's `source_url`. |

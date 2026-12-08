@@ -18,7 +18,6 @@ import asyncio
 import random
 
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
 from sqlalchemy.exc import DBAPIError
 from crawler.worker.jobs.schemas import JobOutcome, JobResult, TargetAction
 from sqlalchemy import func, select
@@ -38,11 +37,12 @@ from crawler.parser.schemas import ParseResult
 from crawler.parser.sitemap import MAX_ENTRIES as MAX_SITEMAP_ENTRIES, parse_sitemap_resource
 from crawler.parser.feeds import parse_feed
 from crawler.parser.api import parse_json_api
-from crawler.policy_and_politeness.policy_coordinator import FetchResult, PolicyCoordinator, _header
+from crawler.policy_and_politeness.policy_coordinator import PolicyCoordinator, _header
 from crawler.policy_and_politeness.politeness_policy import PolitenessManager
 from crawler.policy_and_politeness.robots_policy import RobotsDecision
 from crawler.processing.processing import process
 from crawler.processing.schemas import ProcessingResult
+from crawler.records import FetchRecord
 from crawler.worker.jobs.utility import _create_discovered_targets, _finalize
 from crawler.worker.jobs.resources import plan_response, parse_resource
 from crawler.writer.attempts import start_attempt
@@ -221,6 +221,7 @@ async def process_job(
     new_targets: list[CrawlTargetCreate] = []
     stage = "fetch"
     pending_parse = None
+    fetched: FetchRecord | None = None
 
     if type(discover_sitemaps) is not bool or type(follow_entry_links) is not bool:
         action, message = "disable", "discover_sitemaps and follow_entry_links must be booleans"
@@ -239,7 +240,7 @@ async def process_job(
             # Each robots_cache read or write commits on its own, so no database
             # connection is ever held while waiting on a remote server.
             fetch_started = time.perf_counter()
-            fetched: FetchResult = await coordinator.fetch(ShortTransactions(session_factory), url)
+            fetched = await coordinator.fetch(ShortTransactions(session_factory), url)
             response_has_success_status = (
                 fetched.decision == RobotsDecision.ALLOW
                 and fetched.status_code is not None
@@ -250,7 +251,7 @@ async def process_job(
                 fetch_ms=round((time.perf_counter() - fetch_started) * 1000, 2),
                 final_url=fetched.final_url, redirects=list(fetched.redirect_chain),
                 content_type=_header(fetched.headers, "content-type"),
-                fetch_finished_at=datetime.now(timezone.utc).isoformat(),
+                fetch_finished_at=fetched.fetched_at.isoformat(),
                 pages_fetched=int(kind == "page" and response_has_success_status and bool(fetched.body)),
                 fetch_success=response_has_success_status
                 or (fetched.decision == RobotsDecision.ALLOW and fetched.status_code == 304),
@@ -350,6 +351,7 @@ async def process_job(
         elapsed=time.perf_counter() - started,
         measurements=measurements,
         max_pages=scope.max_pages,
+        fetched_at=fetched.fetched_at if fetched else None,
         )
 
     try:

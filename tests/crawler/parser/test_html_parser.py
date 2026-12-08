@@ -86,8 +86,9 @@ class TestParserIntegration(unittest.TestCase):
         self.assertNotIn("Navigation should not appear", doc.body)
         self.assertNotIn("Footer should not appear", doc.body)
         self.assertEqual(doc.metadata["language"], "en")
-        self.assertEqual(doc.metadata["robots_directives"], ["noindex", "nofollow"])
-        self.assertEqual(doc.metadata["keywords"], ["python", "asyncio"])
+        # ParsedDocument is a frozen record: metadata lists are stored as tuples.
+        self.assertEqual(doc.metadata["robots_directives"], ("noindex", "nofollow"))
+        self.assertEqual(doc.metadata["keywords"], ("python", "asyncio"))
 
         self.assertEqual(len(result.discovered_links), 2)
         self.assertEqual(

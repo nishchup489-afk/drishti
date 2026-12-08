@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime
 
@@ -19,6 +20,7 @@ from crawler.policy_and_politeness.host_policy import is_allowed_host
 from crawler.policy_and_politeness.robots_policy import USER_AGENT
 from crawler.processing.normalize.normalize import normalize_document
 from crawler.processing.schemas import ProcessingResult, SkipReason
+from crawler.records import Change, Version
 from crawler.scheduler.priority import calculate_priority
 from crawler.scheduler.repository import complete_target, fail_target
 from crawler.worker.jobs.schemas import JobOutcome, JobResult, TargetAction
@@ -28,13 +30,13 @@ from crawler.writer.documents import is_structured_record, page_owned, store_doc
 from crawler.worker.telemetry import event
 
 
-def _header(headers: dict[str, str], name: str) -> str | None:
+def _header(headers: Mapping[str, str], name: str) -> str | None:
     """Response headers are case-insensitive."""
     return next((value for key, value in headers.items() if key.casefold() == name.casefold()),
                 None)
 
 
-def _x_robots_directives(headers: dict[str, str]) -> tuple[str, ...]:
+def _x_robots_directives(headers: Mapping[str, str]) -> tuple[str, ...]:
     """Read noindex/nofollow/none from unscoped or own-bot X-Robots-Tag.
 
     This is an MVP directive parser, not a complete X-Robots-Tag implementation.
@@ -62,7 +64,7 @@ def _x_robots_directives(headers: dict[str, str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(found))
 
 
-def _add_x_robots(parsed: ParseResult, headers: dict[str, str]) -> ParseResult:
+def _add_x_robots(parsed: ParseResult, headers: Mapping[str, str]) -> ParseResult:
     """Merge response-header directives into parsed-document metadata."""
     directives = _x_robots_directives(headers)
     if not directives:
@@ -79,7 +81,7 @@ def _add_x_robots(parsed: ParseResult, headers: dict[str, str]) -> ParseResult:
             *[value for value in existing if isinstance(value, str)],
             *directives,
         ]
-        updated.append(replace(document, metadata=metadata))
+        updated.append(document.model_copy(update={"metadata": metadata}))
     return replace(parsed, documents=tuple(updated))
 
 
@@ -234,7 +236,7 @@ async def _apply_noindex(session, parsed, processed):
             )
 
 
-async def _store_processed_documents(session, processed, *, source_id, target_id, attempt_id, measurements):
+async def _store_processed_documents(session, processed, *, source_id, target_id, attempt_id, measurements, fetched_at):
     documents_saved = documents_stored = skipped = 0
     # Serialize observations of the same identity/hash across workers.
     lock_keys = sorted({key for d in processed.documents for key in
@@ -242,13 +244,16 @@ async def _store_processed_documents(session, processed, *, source_id, target_id
     for key in lock_keys:
         await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
     for document in processed.documents:
+        version = Version.model_validate(document)
+        if fetched_at is not None:
+            version = version.model_copy(update={"fetched_at": fetched_at})
         previous = await session.scalar(select(Document).where(Document.canonical_url == document.canonical_url))
         duplicate = await session.scalar(select(Document.id).where(
             Document.content_hash == document.content_hash,
             Document.canonical_url != document.canonical_url).limit(1))
         decision = "unchanged" if previous and previous.content_hash == document.content_hash else "updated" if previous else "new"
         stored = await store_document(
-            session, document,
+            session, version,
             source_id=source_id,
             crawl_target_id=target_id,
         )
@@ -267,8 +272,18 @@ async def _store_processed_documents(session, processed, *, source_id, target_id
         else:
             documents_saved += 1
         documents_stored += int(stored.content_changed)
-        measurements["documents"].append({"id": document_id, "decision": decision,
-                                           "duplicate_of": duplicate, "canonical_url": document.canonical_url})
+        observation = {"id": document_id, "decision": decision,
+                       "duplicate_of": duplicate, "canonical_url": version.canonical_url}
+        if stored.content_changed:
+            change = Change(
+                document_id=document_id,
+                canonical_url=version.canonical_url,
+                kind="updated" if previous else "created",
+                previous_content_hash=previous.content_hash if previous else None,
+                content_hash=version.content_hash,
+            )
+            observation["change"] = change.model_dump(mode="json", exclude_none=True)
+        measurements["documents"].append(observation)
     return documents_saved, documents_stored, skipped
 
 
@@ -331,6 +346,7 @@ async def _finalize(
     elapsed: float,
     measurements: dict | None = None,
     max_pages: int = DEFAULT_MAX_PAGES,
+    fetched_at: datetime | None = None,
 ) -> JobResult:
     """Atomically transition the target and persist all related job output.
 
@@ -425,7 +441,7 @@ async def _finalize(
 
                 documents_saved, documents_stored, kept_existing = await _store_processed_documents(
                     session, processed, source_id=source_id, target_id=target_id,
-                    attempt_id=attempt_id, measurements=measurements)
+                    attempt_id=attempt_id, measurements=measurements, fetched_at=fetched_at)
                 skipped += kept_existing
                 if targets:
                     links_enqueued = await enqueue_targets(session, targets, max_pages=max_pages)

@@ -901,6 +901,14 @@ def test_unchanged_recrawl_counts_fetch_but_no_document_write(monkeypatch):
                     attempt = await session.get(CrawlAttempt, result.attempt_id)
                 assert attempt.telemetry["pages_fetched"] == 1
                 assert attempt.telemetry["documents_stored"] == documents_stored
+                change = attempt.telemetry["documents"][0].get("change")
+                if documents_stored:
+                    from crawler.records import Change
+
+                    assert Change.model_validate(change).kind == "created"
+                    assert change["schema_version"] == 1
+                else:
+                    assert change is None
 
     asyncio.run(run())
 

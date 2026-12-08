@@ -12,13 +12,12 @@ resolves to the same hostname as the fetched page and does not downgrade HTTPS.
 
 from __future__ import annotations
 
-from copy import deepcopy
 import re
 import unicodedata
 from urllib.parse import urljoin, urlsplit
 
 from crawler.frontier.urls import normalize_url
-from crawler.parser.schemas import ParsedDocument
+from crawler.records import ParsedDocument
 from crawler.processing.schemas import NormalizedDocument
 from crawler.processing.normalize.utility import _canonical_url, _clean_body, _clean_code, _clean_short_text, _validate_source_url
 
@@ -38,13 +37,6 @@ def normalize_document(document: ParsedDocument) -> NormalizedDocument:
 
     fetched_url = _validate_source_url(document.url)
     canonical_url = _canonical_url(fetched_url, document.canonical_url_hint)
-
-    if not isinstance(document.headings, (tuple, list)):
-        raise TypeError("document.headings must be a tuple or list")
-    if not isinstance(document.code_blocks, (tuple, list)):
-        raise TypeError("document.code_blocks must be a tuple or list")
-    if not isinstance(document.metadata, dict):
-        raise TypeError("document.metadata must be a dictionary")
 
     code_blocks = tuple(
         cleaned
@@ -67,7 +59,7 @@ def normalize_document(document: ParsedDocument) -> NormalizedDocument:
         published_at=document.published_at,
         headings=headings,
         code_blocks=code_blocks,
-        metadata=deepcopy(document.metadata),
+        metadata=document.metadata_dict(),
     )
 
 

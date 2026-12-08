@@ -9,7 +9,6 @@ redirect safety, timeouts, and response-size limits.
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from enum import StrEnum
 from urllib.parse import urlsplit, urlunsplit
 from crawler.policy_and_politeness.robots_rules import RobotsRules, parse_rules
 
@@ -21,6 +20,7 @@ from db.models.robot_cache import RobotsCache
 from config.crawler import DEFAULT_USER_AGENT
 from crawler.frontier.urls import normalize_url
 from crawler.parser.sitemap import extract_robots_sitemaps
+from crawler.records import RobotsDecision as RobotsDecision
 
 
 USER_AGENT = DEFAULT_USER_AGENT
@@ -28,12 +28,6 @@ DEFAULT_CACHE_TTL_SECONDS = 86_400
 MISSING_CACHE_TTL_SECONDS = 3_600
 DEFAULT_DEFER_SECONDS = 300
 MAX_ROBOTS_BYTES = 512_000
-
-
-class RobotsDecision(StrEnum):
-    ALLOW = "allow"
-    DENY = "deny"
-    DEFER = "defer"
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,6 +6,7 @@ verified source/target and owns the transaction; this module only writes SQL.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sqlalchemy import Text, and_, case, cast, func, or_, text, update
@@ -15,12 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models.documents import Document
 from crawler.processing import ProcessedDocument
+from crawler.records import Version
 
 # Feed entries and API records describe a page; they are not the page.
 STRUCTURED_FORMATS = ("rss", "atom", "json_api")
 
 
-def is_structured_record(metadata: dict) -> bool:
+def is_structured_record(metadata: Mapping) -> bool:
     return metadata.get("ingestion_format") in STRUCTURED_FORMATS
 
 
@@ -66,7 +68,7 @@ class DocumentWriteResult:
 
 async def store_document(
     session: AsyncSession,
-    document: ProcessedDocument,
+    document: Version | ProcessedDocument,
     *,
     source_id: int,
     crawl_target_id: int,
@@ -81,8 +83,10 @@ async def store_document(
     the current content producer; acquisition_provenance retains each observed
     source/target's latest format, origin, and hash, even when content is kept.
     """
-    if not isinstance(document, ProcessedDocument):
-        raise TypeError("document must be a ProcessedDocument")
+    if isinstance(document, ProcessedDocument):
+        document = Version.model_validate(document)
+    elif not isinstance(document, Version):
+        raise TypeError("document must be a Version or ProcessedDocument")
     if type(source_id) is not int or source_id <= 0:
         raise ValueError("source_id must be a positive integer")
     if type(crawl_target_id) is not int or crawl_target_id <= 0:
@@ -93,13 +97,11 @@ async def store_document(
         raise ValueError("document.title must be nonempty")
     if not isinstance(document.content_hash, str) or not document.content_hash:
         raise ValueError("document.content_hash must be nonempty")
-    if not isinstance(document.metadata, dict):
-        raise TypeError("document.metadata must be a dict for JSONB")
 
     # Preserve structured developer content in JSONB metadata.
 
     metadata = {
-        **document.metadata,
+        **document.metadata_dict(),
         "headings": list(document.headings),
         "code_blocks": list(document.code_blocks),
         "tags": list(document.tags),

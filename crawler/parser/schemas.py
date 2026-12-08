@@ -7,9 +7,10 @@ classification, deduplication, and database persistence.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Any, Literal
+from dataclasses import dataclass
+from typing import Literal
+
+from crawler.records import ParsedDocument as ParsedDocument
 
 
 @dataclass(slots=True)
@@ -21,26 +22,6 @@ class DiscoveredLink:
     rel: tuple[str, ...] = ()
     nofollow: bool = False
     kind: Literal["page", "sitemap", "rss", "api"] = "page"
-
-
-@dataclass(slots=True)
-class ParsedDocument:
-    """One document extracted from a downloaded resource."""
-
-    url: str
-
-    title: str | None = None
-    description: str | None = None
-    body: str = ""
-    author: str | None = None
-
-    canonical_url_hint: str | None = None
-    published_at: datetime | None = None
-
-    headings: tuple[str, ...] = ()
-    code_blocks: tuple[str, ...] = ()
-
-    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

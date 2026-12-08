@@ -23,6 +23,7 @@ import unittest
 from unittest.mock import patch
 
 from colorama import Fore, Style, init
+from pydantic import ValidationError
 
 from crawler.parser.schemas import ParsedDocument, ParseResult
 from crawler.parser.schemas import ParsedDocument, ParseResult
@@ -173,7 +174,7 @@ class Test01Normalization(unittest.TestCase):
         normalized = normalize_document(source)
         normalized.metadata["keywords"].append("docker")
         normalized.metadata["extra"]["v"] = 2
-        self.assertEqual(source.metadata, {"keywords": ["python"], "extra": {"v": 1}})
+        self.assertEqual(source.metadata_dict(), {"keywords": ["python"], "extra": {"v": 1}})
 
     def test_rejects_invalid_source_urls(self) -> None:
         for url in (
@@ -191,8 +192,9 @@ class Test01Normalization(unittest.TestCase):
             normalize_document("not a parsed document")  # type: ignore[arg-type]
 
     def test_rejects_bad_code_block_types(self) -> None:
-        with self.assertRaises(TypeError):
-            normalize_document(parsed_doc(code_blocks=(123,)))
+        # The ParsedDocument record rejects them before normalization runs.
+        with self.assertRaises(ValidationError):
+            parsed_doc(code_blocks=(123,))
 
 
 # ============================================================
@@ -460,10 +462,11 @@ class Test04Processor(unittest.TestCase):
         self.assertIsInstance(result, SkippedDocument)
         self.assertEqual(result.reason, SkipReason.INVALID_URL)
 
-    def test_malformed_body_becomes_processing_error(self) -> None:
-        result = process_document(parsed_doc(body=123))
-        self.assertIsInstance(result, SkippedDocument)
-        self.assertEqual(result.reason, SkipReason.PROCESSING_ERROR)
+    def test_malformed_body_is_rejected_by_the_record(self) -> None:
+        # A non-string body can no longer reach the processor: the record
+        # refuses it when the parser builds it.
+        with self.assertRaises(ValidationError):
+            parsed_doc(body=123)
 
     def test_processes_multiple_documents_independently(self) -> None:
         batch = parse_result(
