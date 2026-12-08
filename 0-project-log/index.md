@@ -18,6 +18,7 @@ to refresh this index as Markdown pages change.
 - [Groundwork 0.3 — Baseline harness](groundwork-0.3-baseline-harness.md)
 - [Groundwork 0.4 — Record types](groundwork-0.4-record-types.md)
 - [Groundwork 0.5 — Crawl priority](groundwork-0.5-crawl-priority.md)
+- [Groundwork 0.6 — Write path](groundwork-0.6-write-path.md)
 
 ## Documentation
 
@@ -59,6 +60,7 @@ to refresh this index as Markdown pages change.
 - [Pinned transport accepted any path, Host header or TLS server name on an approved origin](../docs/url-safety/INC-0005-pinned-transport-accepted-unchecked-urls.md)
 - [URL safety and pinned transport](../docs/url-safety/overview.md)
 - [Keep network I/O outside replayable lease-checked database transactions](../docs/worker-runtime/ADR-0020-worker-transactions-and-recovery.md)
+- [Two transactions per page: batched writes and success events written at finalize](../docs/worker-runtime/ADR-0056-two-transactions-per-page.md)
 - [Worker recovery from a real database restart, and crawler and indexer writers racing](../docs/worker-runtime/EXP-0011-database-outage-and-concurrent-writers.md)
 - [Multi-worker stress test deadlocked crawl finalization and left attempts unfinished](../docs/worker-runtime/INC-0002-deadlocks-in-crawl-finalization.md)
 - [Expired jobs left unfinished attempts and bypassed failure backoff](../docs/worker-runtime/INC-0011-abandoned-attempt-accounting.md)

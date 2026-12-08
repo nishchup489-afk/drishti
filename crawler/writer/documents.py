@@ -2,14 +2,15 @@
 
 A document is uniquely identified by canonical_url. The Worker supplies a
 verified source/target and owns the transaction; this module only writes SQL.
+A batch of documents is written with one multi-row upsert (ADR-0056).
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import Text, and_, case, cast, func, or_, text, update
+from sqlalchemy import Text, and_, case, cast, column, func, or_, text, update, values
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +33,7 @@ def page_owned():
     return or_(stored.is_(None), stored.not_in(STRUCTURED_FORMATS))
 
 
-def _structured_may_replace(incoming_body, origin: object):
+def _structured_may_replace(incoming_body, origin):
     """A structured record replaces only another structured record, and never a
     removed page. Another feed must bring at least as much text."""
     stored_origin = func.coalesce(
@@ -42,19 +43,19 @@ def _structured_may_replace(incoming_body, origin: object):
     return and_(
         Document.is_available.is_(True),
         ~page_owned(),
-        or_(stored_origin == origin,
+        or_(stored_origin.is_not_distinct_from(origin),
             func.length(incoming_body) >= func.length(Document.body)),
     )
 
 
-def _page_may_replace(incoming_body, source_id: int):
+def _page_may_replace(incoming_body, source_id):
     """The same page producer may edit; a new producer must not lose content."""
     content_source = func.coalesce(
         Document.metadata_["content_source_id"].astext,
         cast(Document.source_id, Text),
     )
     return or_(
-        and_(page_owned(), content_source == str(source_id)),
+        and_(page_owned(), content_source == source_id),
         func.length(incoming_body) >= func.length(func.coalesce(Document.body, "")),
     )
 
@@ -66,23 +67,7 @@ class DocumentWriteResult:
     content_changed: bool
 
 
-async def store_document(
-    session: AsyncSession,
-    document: Version | ProcessedDocument,
-    *,
-    source_id: int,
-    crawl_target_id: int,
-) -> DocumentWriteResult:
-    """Insert a new document, or refresh an existing document with the same URL.
-
-    - last_seen_at is refreshed on every successful observation.
-    - updated_at changes only if stored document data actually changed.
-    - The returned ID is valid for both INSERT and UPDATE outcomes.
-
-    source_id retains first acquisition ownership. content_source_id identifies
-    the current content producer; acquisition_provenance retains each observed
-    source/target's latest format, origin, and hash, even when content is kept.
-    """
+def _checked(document, source_id: int, crawl_target_id: int) -> Version:
     if isinstance(document, ProcessedDocument):
         document = Version.model_validate(document)
     elif not isinstance(document, Version):
@@ -97,9 +82,11 @@ async def store_document(
         raise ValueError("document.title must be nonempty")
     if not isinstance(document.content_hash, str) or not document.content_hash:
         raise ValueError("document.content_hash must be nonempty")
+    return document
 
+
+def _row(document: Version, source_id: int, crawl_target_id: int) -> dict:
     # Preserve structured developer content in JSONB metadata.
-
     metadata = {
         **document.metadata_dict(),
         "headings": list(document.headings),
@@ -117,9 +104,8 @@ async def store_document(
             },
         },
     }
-
     observed_at = func.statement_timestamp()
-    statement = insert(Document).values(
+    return dict(
         source_id=source_id,
         last_crawl_target_id=crawl_target_id,
         canonical_url=document.canonical_url,
@@ -136,11 +122,12 @@ async def store_document(
         updated_at=observed_at,
     )
 
-    incoming = statement.excluded
+
+def _merged_provenance(incoming_provenance):
+    """Existing provenance (or a legacy entry built from the row) plus this one."""
     # Upgrade legacy rows lazily and merge atomically inside the conflict lock.
     # One entry per acquisition target records its latest observation; attempts
-    # remain the history of individual fetches. Sighting-only changes do not
-    # invalidate index freshness.
+    # remain the history of individual fetches.
     legacy = func.jsonb_build_object(
         func.concat("legacy:", Document.source_id),
         func.jsonb_build_object("source_id", Document.source_id,
@@ -151,17 +138,29 @@ async def store_document(
                                "format", func.coalesce(Document.metadata_["ingestion_format"].astext, "html"),
                                "content_hash", Document.content_hash),
     )
-    provenance = func.coalesce(Document.metadata_["acquisition_provenance"], legacy).op("||")(
-        cast(metadata["acquisition_provenance"], JSONB)
-    )
-    merged_metadata = incoming["metadata"].op("||")(
+    return func.coalesce(Document.metadata_["acquisition_provenance"], legacy).op("||")(incoming_provenance)
+
+
+def _upsert(rows: list[dict]):
+    """One multi-row INSERT ... ON CONFLICT for documents with distinct URLs.
+
+    Each row's replacement rule reads that row's own incoming metadata, so
+    pages, feed entries and API records can share one statement.
+    """
+    statement = insert(Document).values(rows)
+    incoming = statement.excluded
+    incoming_metadata = incoming["metadata"]
+    provenance = _merged_provenance(incoming_metadata["acquisition_provenance"])
+    merged_metadata = incoming_metadata.op("||")(
         func.jsonb_build_object("acquisition_provenance", provenance)
     )
+
     def content_metadata(value):
         return value.op("-")("acquisition_provenance").op("-")("content_source_id")
 
     # Compare actual persisted fields, not just the hash: author/metadata/date
-    # can change even when the text hash stays identical.
+    # can change even when the text hash stays identical. Sighting-only
+    # changes do not invalidate index freshness.
     changed = or_(
         Document.content_hash.is_distinct_from(incoming.content_hash),
         Document.document_type.is_distinct_from(incoming.document_type),
@@ -170,7 +169,7 @@ async def store_document(
         Document.body.is_distinct_from(incoming.body),
         Document.author.is_distinct_from(incoming.author),
         Document.published_at.is_distinct_from(incoming.published_at),
-        content_metadata(Document.metadata_).is_distinct_from(content_metadata(incoming["metadata"])),
+        content_metadata(Document.metadata_).is_distinct_from(content_metadata(incoming_metadata)),
     )
 
     # A content write sets both timestamps to the same value. An unchanged
@@ -180,14 +179,19 @@ async def store_document(
         Document.last_seen_at,
         Document.updated_at + text("interval '1 microsecond'"),
     )
-    structured = is_structured_record(document.metadata)
-    statement = (
+    structured = incoming_metadata["ingestion_format"].astext.in_(STRUCTURED_FORMATS)
+    origin = func.coalesce(
+        func.nullif(incoming_metadata["feed_url"].astext, ""),
+        func.nullif(incoming_metadata["api_url"].astext, ""),
+    )
+    may_replace = case(
+        (structured, _structured_may_replace(incoming.body, origin)),
+        else_=_page_may_replace(incoming.body, incoming_metadata["content_source_id"].astext),
+    )
+    return (
         statement.on_conflict_do_update(
             index_elements=[Document.canonical_url],
-            where=_structured_may_replace(
-                incoming.body,
-                document.metadata.get("feed_url") or document.metadata.get("api_url"),
-            ) if structured else _page_may_replace(incoming.body, source_id),
+            where=may_replace,
             set_={
                 "last_crawl_target_id": incoming.last_crawl_target_id,
                 "document_type": incoming.document_type,
@@ -208,30 +212,91 @@ async def store_document(
                 ),
             },
         )
-        .returning(Document.id, (Document.updated_at == Document.last_seen_at).label("content_changed"))
+        .returning(Document.id, Document.canonical_url,
+                   (Document.updated_at == Document.last_seen_at).label("content_changed"))
     )
 
-    written = (await session.execute(statement)).one_or_none()
-    if written is not None:
-        return DocumentWriteResult(written.id, True, written.content_changed)
 
-    # The conflict row was kept. Removed pages stay as they were last seen.
-    saved_id = await session.scalar(
+def _record_kept(rows: list[dict]):
+    """Record provenance and a sighting on rows whose content was kept, in one UPDATE."""
+    kept = values(column("canonical_url", Text), column("provenance", JSONB), name="kept").data([
+        (row["canonical_url"], row["metadata_"]["acquisition_provenance"]) for row in rows
+    ])
+    # Removed pages stay as they were last seen.
+    return (
         update(Document)
-        .where(Document.canonical_url == document.canonical_url)
+        .where(Document.canonical_url == kept.c.canonical_url)
         .values(
             metadata_=Document.metadata_.op("||")(
-                func.jsonb_build_object("acquisition_provenance", provenance)),
+                func.jsonb_build_object("acquisition_provenance", _merged_provenance(kept.c.provenance))),
             last_seen_at=case(
                 (Document.is_available.is_(True), func.clock_timestamp()),
                 else_=Document.last_seen_at,
             ),
         )
-        .returning(Document.id)
+        .returning(Document.id, Document.canonical_url)
     )
-    if saved_id is None:
-        raise RuntimeError("Database did not return a document ID")
-    return DocumentWriteResult(saved_id, False, False)
+
+
+async def store_documents(
+    session: AsyncSession,
+    documents: Sequence[Version | ProcessedDocument],
+    *,
+    source_id: int,
+    crawl_target_id: int,
+) -> list[DocumentWriteResult]:
+    """Insert new documents, or refresh existing ones with the same URL.
+
+    Results are in input order. One upsert, plus one UPDATE if any content was
+    kept, writes every document with a distinct URL. A URL repeated in the batch
+    is written in a later round, so it sees the earlier write as before.
+
+    - last_seen_at is refreshed on every successful observation.
+    - updated_at changes only if stored document data actually changed.
+    - source_id retains first acquisition ownership. content_source_id identifies
+      the current content producer; acquisition_provenance retains each observed
+      source/target's latest format, origin, and hash, even when content is kept.
+    """
+    checked = [_checked(document, source_id, crawl_target_id) for document in documents]
+    results: list[DocumentWriteResult | None] = [None] * len(checked)
+    remaining = list(range(len(checked)))
+    while remaining:
+        seen: set[str] = set()
+        current, later = [], []
+        for index in remaining:
+            url = checked[index].canonical_url
+            (later if url in seen else current).append(index)
+            seen.add(url)
+        remaining = later
+
+        rows = {checked[index].canonical_url: _row(checked[index], source_id, crawl_target_id)
+                for index in current}
+        written = {row.canonical_url: row for row in await session.execute(_upsert(list(rows.values())))}
+        kept_rows = [row for url, row in rows.items() if url not in written]
+        kept = {}
+        if kept_rows:
+            kept = {row.canonical_url: row.id for row in await session.execute(_record_kept(kept_rows))}
+        for index in current:
+            url = checked[index].canonical_url
+            if url in written:
+                results[index] = DocumentWriteResult(written[url].id, True, written[url].content_changed)
+            elif url in kept:
+                results[index] = DocumentWriteResult(kept[url], False, False)
+            else:
+                raise RuntimeError("Database did not return a document ID")
+    return results  # type: ignore[return-value]
+
+
+async def store_document(
+    session: AsyncSession,
+    document: Version | ProcessedDocument,
+    *,
+    source_id: int,
+    crawl_target_id: int,
+) -> DocumentWriteResult:
+    """Write one document; see store_documents()."""
+    return (await store_documents(session, [document], source_id=source_id,
+                                  crawl_target_id=crawl_target_id))[0]
 
 
 async def upsert_document(session: AsyncSession, document: ProcessedDocument, *,

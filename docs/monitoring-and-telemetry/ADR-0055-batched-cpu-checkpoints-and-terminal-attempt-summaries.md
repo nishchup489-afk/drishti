@@ -73,6 +73,13 @@ failure snapshots, and atomic terminal summaries. Linux before/after write count
 are recorded in [EXP-0015](../../infra/performance-and-scaling/EXP-0015-linux-crawl-write-cost-and-staged-workers.md); do not infer a throughput gain
 from statement counting alone.
 
+## Later change
+
+[ADR-0056](../worker-runtime/ADR-0056-two-transactions-per-page.md) goes further on the
+success path: FETCH running commits with the attempt, and FETCH success, PARSE and
+PROCESS are written by finalize with their observed times. Failure checkpoints and
+terminal atomicity from this record are unchanged.
+
 ## Revisit when
 
 CPU processing becomes long enough to require a separately durable PARSE checkpoint,

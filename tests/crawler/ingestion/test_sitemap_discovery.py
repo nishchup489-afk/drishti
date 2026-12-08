@@ -63,12 +63,13 @@ def test_worker_sitemap_uses_policy_then_normal_finalization(monkeypatch):
         target = SimpleNamespace(id=1, source_id=1, fetch_url="https://example.com/sitemap.xml", state="leased",
             lease_until=now + timedelta(minutes=5), kind="sitemap", depth=0)
         class Session:
-            results = iter([target, now])
             async def __aenter__(self): return self
             async def __aexit__(self, *args): return False
             @asynccontextmanager
             async def begin(self): yield self
-            async def scalar(self, query): return next(self.results)
+            # The claim check reads the locked target and the clock together.
+            async def execute(self, query): return SimpleNamespace(one_or_none=lambda: (target, now))
+            def add(self, item): pass
             async def get(self, cls, id):
                 return SimpleNamespace(is_enabled=True, allowed_hosts=["example.com"], crawl_interval_seconds=60,
                     config={"allowed_path_prefixes": ["/docs"]})

@@ -23,6 +23,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | --- | --- | --- | --- |
 | [ADR-0004](../scheduler-and-leases/ADR-0004-postgres-frontier-as-job-queue-with-leases.md) | decision | PostgreSQL crawl_target table is the job queue, with time-boxed leases | accepted |
 | [ADR-0020](ADR-0020-worker-transactions-and-recovery.md) | decision | Keep network I/O outside replayable lease-checked database transactions | accepted |
+| [ADR-0056](ADR-0056-two-transactions-per-page.md) | decision | Two transactions per page: batched writes and success events written at finalize | accepted |
 | [INC-0002](INC-0002-deadlocks-in-crawl-finalization.md) | incident | Multi-worker stress test deadlocked crawl finalization and left attempts unfinished | resolved |
 | [INC-0011](INC-0011-abandoned-attempt-accounting.md) | incident | Expired jobs left unfinished attempts and bypassed failure backoff | resolved |
 | [INC-0035](INC-0035-indexer-worker-exited-on-database-outage.md) | incident | Indexer worker exited for good when the database restarted | resolved |

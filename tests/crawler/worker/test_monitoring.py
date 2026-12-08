@@ -21,6 +21,7 @@ from crawler.writer.documents import DocumentWriteResult
 
 
 class Session:
+    """Answers execute() calls in order from results; extra calls get None."""
     def __init__(self, results=()):
         self.results = iter(results)
         self.events = []
@@ -32,14 +33,11 @@ class Session:
     @asynccontextmanager
     async def begin(self): yield self
 
-    async def scalar(self, query):
-        self.statements.append(query)
-        return next(self.results)
-
     async def execute(self, query):
         # PostgreSQL compilation also catches ambiguous FROMs and invalid ORM mappings.
         str(query.compile(dialect=postgresql.dialect()))
         self.statements.append(query)
+        return next(self.results, None)
 
     async def get(self, cls, id): return SimpleNamespace(is_enabled=True, allowed_hosts=["example.com"], crawl_interval_seconds=60, config={})
     def add(self, value): self.events.append(value)
@@ -50,7 +48,8 @@ def test_real_parser_pipeline_checkpoints(monkeypatch, scenario):
     async def run():
         now = datetime.now(timezone.utc)
         target = SimpleNamespace(id=1, source_id=1, fetch_url="https://example.com/docs", state="leased", lease_until=now + timedelta(minutes=5), kind="page", depth=0)
-        session = Session([target, now])
+        # The claim check: the locked target and the clock in one row.
+        session = Session([SimpleNamespace(one_or_none=lambda: (target, now))])
         factory = lambda: session
         body = b'<html><head><title>Testing Python</title></head><body><main><h1>Testing Python</h1><p>Use async await to write concurrent programs and schedule tasks with Python.</p></main></body></html>'
         headers = {"content-type": "application/pdf" if scenario == "mime" else "text/html"}
@@ -66,7 +65,7 @@ def test_real_parser_pipeline_checkpoints(monkeypatch, scenario):
             checkpoints.append((stage, outcome, dict(measurements or {})))
         monkeypatch.setattr(jobs, "checkpoint", capture)
         async def capture_batch(factory, id, entries, measurements=None):
-            for stage, outcome, details in entries:
+            for stage, outcome, details, *_ in entries:
                 await capture(factory, id, stage, outcome, details, measurements)
         monkeypatch.setattr(jobs, "checkpoint_batch", capture_batch)
         if scenario == "parse_error": monkeypatch.setattr(jobs, "parse", lambda **kwargs: (_ for _ in ()).throw(ValueError("broken markup")))
@@ -82,16 +81,34 @@ def test_real_parser_pipeline_checkpoints(monkeypatch, scenario):
         else:
             await jobs.process_job(target, politeness_manager=object(), session_factory=factory)
         args = final.call_args.kwargs
-        assert checkpoints[0][0:2] == ("FETCH", "running")
+        # FETCH running commits with the attempt, before the request (ADR-0056).
+        assert (session.events[0].stage, session.events[0].outcome) == ("FETCH", "running")
         assert args["measurements"]["fetch_success"] == (scenario not in {"http404", "blocked"})
-        fetch_snapshot = checkpoints[1][2]
+        if scenario in {"http404", "blocked"}:
+            # A failed fetch is checkpointed at once, with its own snapshot.
+            assert checkpoints[0][0] == "FETCH"
+            fetch_snapshot = checkpoints[0][2]
+        elif scenario in {"parse_error", "process_error"}:
+            # A stage failure flushes the held fetch event with its own checkpoint.
+            assert checkpoints[0][0:2] == ("FETCH", "success") and args["events"] == ()
+            fetch_snapshot = checkpoints[0][2]
+        else:
+            # A successful fetch event waits for finalize, keeping its real time.
+            if scenario != "store_error":
+                assert not checkpoints
+            assert args["events"][0][0:2] == ("FETCH", "success")
+            assert args["events"][0][3].tzinfo == timezone.utc
+            fetch_snapshot = args["measurements"]
         assert fetch_snapshot["pages_fetched"] == int(scenario not in {"http404", "blocked", "not_modified", "empty"})
         assert datetime.fromisoformat(fetch_snapshot["fetch_finished_at"]).tzinfo == timezone.utc
         assert args["measurements"]["documents_stored"] == 0
         if scenario in {"stored", "store_error"}:
             assert args["measurements"]["parsed"] is True
             assert args["measurements"]["accepted"] == 1
-            assert any(stage == "PARSE" for stage, _, _ in checkpoints)
+            assert any(stage == "PARSE" for stage, *_ in args["events"])
+        if scenario == "store_error":
+            # The held events are not lost when finalize fails.
+            assert [stage for stage, _, _ in checkpoints][-4:] == ["FETCH", "PARSE", "PROCESS", "STORE"]
         if scenario == "noindex":
             assert args["measurements"]["accepted"] == 0
             assert args["measurements"]["skipped"][0]["reason"] == "noindex"
@@ -111,11 +128,14 @@ def test_atomic_storage_events_and_dedup(monkeypatch, decision):
         target = SimpleNamespace(source_id=1, state="leased", lease_until=now - timedelta(seconds=1) if decision == "stale" else lease)
         document = process_document(ParsedDocument(url="https://example.com/docs", title="Python", body="A useful Python documentation page with sample code."))
         previous = SimpleNamespace(content_hash=document.content_hash if decision == "unchanged" else "older") if decision in {"unchanged", "updated"} else None
-        results = [target, now] if decision == "stale" else [target, now, True, previous, 99 if decision == "duplicate" else None]
-        session = Session(results)
+        head = SimpleNamespace(one_or_none=lambda: (target, now, True))
+        # Lock statement, then lookup: (url, exists, stored hash, duplicate id).
+        lookup = [(document.canonical_url, previous is not None,
+                   previous.content_hash if previous else None, 99 if decision == "duplicate" else None)]
+        session = Session([head] if decision == "stale" else [head, None, lookup])
         monkeypatch.setattr(utility, "complete_target", AsyncMock(return_value=True))
-        monkeypatch.setattr(utility, "store_document", AsyncMock(
-            return_value=DocumentWriteResult(42, True, decision != "unchanged"),
+        monkeypatch.setattr(utility, "store_documents", AsyncMock(
+            return_value=[DocumentWriteResult(42, True, decision != "unchanged")],
         ))
         monkeypatch.setattr(utility, "finish_attempt", AsyncMock(return_value=True))
         result = await utility._finalize(session_factory=lambda: session, target_id=1, source_id=1,
@@ -127,7 +147,7 @@ def test_atomic_storage_events_and_dedup(monkeypatch, decision):
             decision not in {"stale", "unchanged"}
         )
         if decision == "stale":
-            utility.store_document.assert_not_awaited()
+            utility.store_documents.assert_not_awaited()
             assert result.outcome == "stale"
             assert session.events[-1].outcome == "stale"
         else:

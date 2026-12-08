@@ -5,7 +5,8 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import Integer, Text, and_, column, func, or_, select, update, values
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db.models.crawler_frontier import CrawlTarget
@@ -26,7 +27,7 @@ from crawler.scheduler.repository import complete_target, fail_target
 from crawler.worker.jobs.schemas import JobOutcome, JobResult, TargetAction
 from crawler.worker.jobs.constants import _AGENT_SCOPE, _DIRECTIVE_SPLIT, _RETRY_AFTER_CAP_SECONDS
 from crawler.writer.attempts import finish_attempt
-from crawler.writer.documents import is_structured_record, page_owned, store_document
+from crawler.writer.documents import is_structured_record, page_owned, store_documents
 from crawler.worker.telemetry import event
 
 
@@ -236,29 +237,67 @@ async def _apply_noindex(session, parsed, processed):
             )
 
 
+def _lock_keys_statement(keys: list[str]):
+    """Take every advisory lock in one round trip, in the given (sorted) order."""
+    key = column("key", Text)
+    ordered = values(key, column("position", Integer), name="lock_keys").data(
+        [(value, position) for position, value in enumerate(keys)])
+    return (select(func.pg_advisory_xact_lock(func.hashtextextended(ordered.c.key, 0)))
+            .select_from(ordered).order_by(ordered.c.position))
+
+
+def _lookup_statement(documents):
+    """For each (canonical_url, content_hash): the stored hash at that URL and
+    one other document with the same content, in one round trip."""
+    incoming = values(column("canonical_url", Text), column("content_hash", Text), name="incoming").data(
+        [(d.canonical_url, d.content_hash) for d in documents])
+    other = aliased(Document)
+    duplicate = (select(other.id)
+                 .where(other.content_hash == incoming.c.content_hash,
+                        other.canonical_url != incoming.c.canonical_url)
+                 .limit(1).scalar_subquery())
+    return (select(incoming.c.canonical_url, Document.id.is_not(None), Document.content_hash, duplicate)
+            .select_from(incoming)
+            .outerjoin(Document, Document.canonical_url == incoming.c.canonical_url))
+
+
 async def _store_processed_documents(session, processed, *, source_id, target_id, attempt_id, measurements, fetched_at):
     documents_saved = documents_stored = skipped = 0
+    documents = processed.documents
+    if not documents:
+        return documents_saved, documents_stored, skipped
     # Serialize observations of the same identity/hash across workers.
-    lock_keys = sorted({key for d in processed.documents for key in
+    lock_keys = sorted({key for d in documents for key in
                         ("canonical:" + d.canonical_url, "content:" + d.content_hash)})
-    for key in lock_keys:
-        await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
-    for document in processed.documents:
+    await session.execute(_lock_keys_statement(lock_keys))
+    stored_state = {url: (exists, content_hash, duplicate)
+                    for url, exists, content_hash, duplicate in await session.execute(_lookup_statement(documents))}
+    versions = []
+    for document in documents:
         version = Version.model_validate(document)
         if fetched_at is not None:
             version = version.model_copy(update={"fetched_at": fetched_at})
-        previous = await session.scalar(select(Document).where(Document.canonical_url == document.canonical_url))
-        duplicate = await session.scalar(select(Document.id).where(
-            Document.content_hash == document.content_hash,
-            Document.canonical_url != document.canonical_url).limit(1))
-        decision = "unchanged" if previous and previous.content_hash == document.content_hash else "updated" if previous else "new"
-        stored = await store_document(
-            session, version,
-            source_id=source_id,
-            crawl_target_id=target_id,
-        )
+        versions.append(version)
+    writes = await store_documents(session, versions, source_id=source_id, crawl_target_id=target_id)
+
+    # Replay the batch in order, as the former one-at-a-time loop saw it: a
+    # repeated URL sees the earlier write, and content written earlier in the
+    # batch counts as a duplicate of a later document with the same hash.
+    current = {url: (exists, content_hash) for url, (exists, content_hash, _) in stored_state.items()}
+    written_hashes: dict[str, tuple[str, int]] = {}
+    for document, version, stored in zip(documents, versions, writes):
+        exists, previous_hash = current[document.canonical_url]
+        duplicate = stored_state[document.canonical_url][2]
+        if duplicate is None:
+            earlier = written_hashes.get(document.content_hash)
+            if earlier is not None and earlier[0] != document.canonical_url:
+                duplicate = earlier[1]
+        decision = "unchanged" if exists and previous_hash == document.content_hash else "updated" if exists else "new"
         document_id = stored.document_id
         kept = not stored.content_selected
+        if not kept:
+            current[document.canonical_url] = (True, document.content_hash)
+            written_hashes.setdefault(document.content_hash, (document.canonical_url, document_id))
         if kept:
             decision = "kept_existing"
         event(session, attempt_id, "DEDUP", "duplicate" if duplicate and not kept else decision,
@@ -278,8 +317,8 @@ async def _store_processed_documents(session, processed, *, source_id, target_id
             change = Change(
                 document_id=document_id,
                 canonical_url=version.canonical_url,
-                kind="updated" if previous else "created",
-                previous_content_hash=previous.content_hash if previous else None,
+                kind="updated" if exists else "created",
+                previous_content_hash=previous_hash if exists else None,
                 content_hash=version.content_hash,
             )
             observation["change"] = change.model_dump(mode="json", exclude_none=True)
@@ -347,6 +386,7 @@ async def _finalize(
     measurements: dict | None = None,
     max_pages: int = DEFAULT_MAX_PAGES,
     fetched_at: datetime | None = None,
+    events: tuple = (),
 ) -> JobResult:
     """Atomically transition the target and persist all related job output.
 
@@ -363,13 +403,22 @@ async def _finalize(
     measurements["documents_stored"] = 0
 
     async with session_factory() as session:
+        # Events are queued as the transaction runs and flushed together at
+        # commit, not one INSERT per query that would autoflush (ADR-0056).
+        # This session is local to finalize, so nothing else sees the setting.
+        session.autoflush = False
         async with session.begin():
-            row = await session.scalar(
-                select(CrawlTarget)
+            # Lock the target, read the clock and the source switch in one statement.
+            head = (await session.execute(
+                select(CrawlTarget, func.clock_timestamp(), Source.is_enabled)
+                .join(Source, Source.id == CrawlTarget.source_id)
                 .where(CrawlTarget.id == target_id)
-                .with_for_update()
-            )
-            database_now = await session.scalar(select(func.clock_timestamp()))
+                .with_for_update(of=CrawlTarget)
+            )).one_or_none()
+            row, database_now, enabled = head if head is not None else (None, None, None)
+            # Progress events held back from the fetch, with their real times.
+            for stage, event_outcome, details, at in events:
+                event(session, attempt_id, stage, event_outcome, details, at=at)
             active = (
                 row is not None
                 and row.source_id == source_id
@@ -380,9 +429,6 @@ async def _finalize(
             )
             if active:
                 # A source may have been disabled during the HTTP request.
-                enabled = await session.scalar(
-                    select(Source.is_enabled).where(Source.id == source_id)
-                )
                 if not enabled:
                     action = "disable"
                     outcome = "disabled"

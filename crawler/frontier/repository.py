@@ -68,17 +68,31 @@ async def enqueue_targets(
         await session.execute(select(func.pg_advisory_xact_lock(
             func.hashtextextended(f"frontier-source:{source_id}", 0)
         )))
-        config = await session.scalar(select(Source.config).where(Source.id == source_id))
-        if config is None:
-            raise ValueError(f"Source {source_id} does not exist")
-        source_limit = min(max_pages, CrawlScope.from_config(config).max_pages)
-        count = await session.scalar(select(func.count(CrawlTarget.id)).where(CrawlTarget.source_id == source_id))
-        remaining = max(0, source_limit - count)
         candidates = [target for target in ordered_targets if target.source_id == source_id]
-        existing = set((await session.scalars(select(CrawlTarget.normalized_url).where(
-            CrawlTarget.source_id == source_id,
-            CrawlTarget.normalized_url.in_([target.normalized_url for target in candidates]),
-        ))).all())
+        # Config, page count and already-known URLs in one read, taken after
+        # the lock so the count cannot go stale before the insert (ADR-0056).
+        count = (
+            select(func.count(CrawlTarget.id))
+            .where(CrawlTarget.source_id == source_id)
+            .scalar_subquery()
+        )
+        known = (
+            select(func.array_agg(CrawlTarget.normalized_url))
+            .where(
+                CrawlTarget.source_id == source_id,
+                CrawlTarget.normalized_url.in_([target.normalized_url for target in candidates]),
+            )
+            .scalar_subquery()
+        )
+        state = (await session.execute(
+            select(Source.config, count, known).where(Source.id == source_id)
+        )).one_or_none()
+        if state is None or state[0] is None:
+            raise ValueError(f"Source {source_id} does not exist")
+        config, count, known_urls = state
+        source_limit = min(max_pages, CrawlScope.from_config(config).max_pages)
+        remaining = max(0, source_limit - count)
+        existing = set(known_urls or ())
         # Known URLs cost no budget: they go through the upsert only to be
         # boosted, even when the source is full. New URLs get what is left.
         new = [target for target in candidates if target.normalized_url not in existing][:remaining]

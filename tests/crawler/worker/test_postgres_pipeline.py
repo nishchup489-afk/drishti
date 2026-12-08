@@ -1147,3 +1147,60 @@ def test_daily_report_separates_fetch_time_from_document_storage():
             assert "pages_fetched=2  documents_stored=N/A" in format_text_report(report)
 
     asyncio.run(run())
+
+
+def _record_round_trips(engine):
+    """Log every statement, BEGIN and COMMIT sent on engine, in order."""
+    from sqlalchemy import event as sa_event
+
+    log = []
+
+    def statement(conn, cursor, sql, params, context, executemany):
+        log.append(("SQL", " ".join(sql.split())[:110]))
+
+    def begin(conn):
+        log.append(("BEGIN", ""))
+
+    def commit(conn):
+        log.append(("COMMIT", ""))
+
+    sync = engine.sync_engine
+    sa_event.listen(sync, "before_cursor_execute", statement)
+    sa_event.listen(sync, "begin", begin)
+    sa_event.listen(sync, "commit", commit)
+
+    def stop():
+        sa_event.remove(sync, "before_cursor_execute", statement)
+        sa_event.remove(sync, "begin", begin)
+        sa_event.remove(sync, "commit", commit)
+
+    return log, stop
+
+
+def test_write_path_round_trips_per_page(monkeypatch):
+    """One fetched page with one document and four new links, measured end to end."""
+    install_fetch(monkeypatch)
+
+    async def run():
+        async with database() as (factory, source_id):
+            url = f"https://example.com/docs/{uuid4().hex}"
+            await add_targets(factory, source_id, (url, "page"))
+            target = await _claim_specific_url(factory, source_id, url)
+            log, stop = _record_round_trips(factory.kw["bind"])
+            try:
+                result = await process_job(target, session_factory=factory,
+                                           politeness_manager=PolitenessManager(min_interval_seconds=0))
+            finally:
+                stop()
+            assert result.outcome == "success" and result.documents_saved == 1
+            if os.environ.get("SHOW_ROUND_TRIPS"):
+                print()
+                for kind, sql in log:
+                    print(f"{kind:6} {sql}")
+                print("statements:", sum(k == "SQL" for k, _ in log), "transactions:", sum(k == "BEGIN" for k, _ in log))
+            # Before 0.6: 5 transactions and 25 statements for this page.
+            # Now: attempt start and finalize only (ADR-0056).
+            assert sum(kind == "BEGIN" for kind, _ in log) == 2
+            assert sum(kind == "SQL" for kind, _ in log) <= 15
+
+    asyncio.run(run())

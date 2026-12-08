@@ -19,18 +19,18 @@ def test_missing_pages_are_marked_unavailable_without_index_deletion(monkeypatch
     lease = now + timedelta(minutes=5)
     target = SimpleNamespace(source_id=1, state='leased', lease_until=lease, normalized_url='https://example.com/gone')
     class Session:
-        def __init__(self): self.values = iter([target, now, True]); self.statements = []
+        def __init__(self): self.statements = []
         async def __aenter__(self): return self
         async def __aexit__(self, *args): return False
         @asynccontextmanager
         async def begin(self): yield self
-        async def scalar(self, query): return next(self.values)
         async def scalars(self, query):
             self.statements.append(query)
             return SimpleNamespace(all=lambda: [42])
         async def execute(self, query):
             self.statements.append(query)
-            return SimpleNamespace(all=lambda: [(42, ())])
+            # The first statement locks the target: (target, clock, source enabled).
+            return SimpleNamespace(all=lambda: [(42, ())], one_or_none=lambda: (target, now, True))
         def add(self, item): pass
     session = Session()
     complete = AsyncMock(return_value=True)
@@ -58,7 +58,8 @@ def test_successful_observation_restores_document_availability():
     class Session:
         async def execute(self, query):
             statements.append(query)
-            return SimpleNamespace(one_or_none=lambda: SimpleNamespace(id=42, content_changed=False))
+            # The batched upsert returns one row per written document.
+            return [SimpleNamespace(id=42, canonical_url=document.canonical_url, content_changed=False)]
     assert asyncio.run(upsert_document(Session(), document, source_id=1, crawl_target_id=1)) == 42
     sql = str(statements[0].compile(dialect=postgresql.dialect()))
     assert 'is_available =' in sql and 'unavailable_at =' in sql and 'unavailable_http_status =' in sql

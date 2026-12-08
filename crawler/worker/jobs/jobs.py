@@ -46,7 +46,7 @@ from crawler.records import FetchRecord
 from crawler.worker.jobs.utility import _create_discovered_targets, _finalize
 from crawler.worker.jobs.resources import plan_response, parse_resource
 from crawler.writer.attempts import start_attempt
-from crawler.worker.telemetry import checkpoint, checkpoint_batch
+from crawler.worker.telemetry import checkpoint, checkpoint_batch, event, pending_event
 from crawler.worker.recovery import recover_failed_claim
 
 logger = logging.getLogger(__name__)
@@ -176,10 +176,13 @@ async def process_job(
     # Create and commit the attempt BEFORE any HTTP request.
     async with session_factory() as session:
         async with session.begin():
-            current = await session.scalar(
-                select(CrawlTarget).where(CrawlTarget.id == target_id).with_for_update()
-            )
-            db_now = await session.scalar(select(func.clock_timestamp()))
+            # The lock and the database clock come back in one round trip.
+            locked = (await session.execute(
+                select(CrawlTarget, func.clock_timestamp())
+                .where(CrawlTarget.id == target_id)
+                .with_for_update(of=CrawlTarget)
+            )).one_or_none()
+            current, db_now = locked if locked is not None else (None, None)
             if (
                 current is None or current.state != "leased"
                 or current.source_id != source_id
@@ -203,12 +206,15 @@ async def process_job(
             follow_entry_links = source.config.get("follow_entry_links", False)
             api_options = source.config.get("api", {})
             attempt_id = await start_attempt(session, target_id, lease_until=lease)
+            # Committed with the attempt, before any HTTP request (ADR-0056).
+            event(session, attempt_id, "FETCH", "running", {"url": url})
 
     measurements = {"version": 1, "fetch_success": False, "parsed": False,
                     "accepted": 0, "skipped": [], "stored": 0, "documents": [],
                     "pages_fetched": 0, "documents_stored": 0}
-    await checkpoint(session_factory, attempt_id, "FETCH", "running",
-                     {"url": url}, measurements)
+    # Success-path progress events wait for the finalize transaction, so a
+    # successful page costs two transactions. Failures still commit at once.
+    pending: list[tuple] = []
 
     action: TargetAction = "retry"
     outcome: JobOutcome = "failed"
@@ -256,10 +262,16 @@ async def process_job(
                 fetch_success=response_has_success_status
                 or (fetched.decision == RobotsDecision.ALLOW and fetched.status_code == 304),
             )
-            await checkpoint(session_factory, attempt_id, "FETCH",
-                             "success" if measurements["fetch_success"] else "blocked" if fetched.decision == RobotsDecision.DENY else "failed",
-                             {"http_status": fetched.status_code, "bytes": len(fetched.body),
-                              "duration_ms": measurements["fetch_ms"], "reason": fetched.reason}, measurements)
+            fetch_event = pending_event(
+                "FETCH",
+                "success" if measurements["fetch_success"] else "blocked" if fetched.decision == RobotsDecision.DENY else "failed",
+                {"http_status": fetched.status_code, "bytes": len(fetched.body),
+                 "duration_ms": measurements["fetch_ms"], "reason": fetched.reason})
+            if measurements["fetch_success"]:
+                pending.append(fetch_event)
+            else:
+                # A failed or blocked fetch keeps its own snapshot (ADR-0055).
+                await checkpoint_batch(session_factory, attempt_id, [fetch_event], measurements)
 
             http_status = fetched.status_code
             body_bytes = len(fetched.body)
@@ -288,11 +300,11 @@ async def process_job(
                 processed = await asyncio.to_thread(process, parsed)
                 measurements["accepted"] = len(processed.documents)
                 measurements["skipped"] = [{"url": s.url, "reason": str(s.reason), "details": s.details} for s in processed.skipped]
-                await checkpoint_batch(session_factory, attempt_id, [
-                    ("PARSE", "success", pending_parse),
-                    ("PROCESS", "accepted" if processed.documents else "skipped",
-                     {"accepted": len(processed.documents), "skipped": measurements["skipped"]}),
-                ], measurements)
+                pending.extend([
+                    pending_event("PARSE", "success", pending_parse),
+                    pending_event("PROCESS", "accepted" if processed.documents else "skipped",
+                                  {"accepted": len(processed.documents), "skipped": measurements["skipped"]}),
+                ])
                 pending_parse = None
                 new_targets = _create_discovered_targets(
                     parsed,
@@ -323,12 +335,12 @@ async def process_job(
             action, outcome = "retry", "failed"
             message = f"{type(exc).__name__}: {exc}"[:1000]
             measurements["error_category"] = stage
+            # Held success events are written with the failure, in order.
             if pending_parse is not None:
-                await checkpoint_batch(session_factory, attempt_id, [
-                    ("PARSE", "success", pending_parse), (stage.upper(), "failed", {"error": message}),
-                ], measurements)
-            else:
-                await checkpoint(session_factory, attempt_id, stage.upper(), "failed", {"error": message}, measurements)
+                pending.append(pending_event("PARSE", "success", pending_parse))
+            pending.append(pending_event(stage.upper(), "failed", {"error": message}))
+            await checkpoint_batch(session_factory, attempt_id, pending, measurements)
+            pending = []
             parsed, processed, new_targets = None, None, []
 
     async def finalize_once() -> JobResult:
@@ -352,15 +364,18 @@ async def process_job(
         measurements=measurements,
         max_pages=scope.max_pages,
         fetched_at=fetched.fetched_at if fetched else None,
+        events=tuple(pending),
         )
 
     try:
         return await retry_deadlocked_finalization(finalize_once)
     except Exception as exc:
-        # The storage transaction has rolled back; preserve the reason independently.
+        # The storage transaction has rolled back with the held events;
+        # preserve them and the reason independently.
         measurements["error_category"] = "persistence"
-        await checkpoint(session_factory, attempt_id, "STORE", "failed",
-                         {"error": f"{type(exc).__name__}: {exc}"[:1000]}, measurements)
+        await checkpoint_batch(session_factory, attempt_id, [
+            *pending, pending_event("STORE", "failed", {"error": f"{type(exc).__name__}: {exc}"[:1000]}),
+        ], measurements)
         await recover_failed_claim(session_factory, target_id, lease, "persistence", message=f"{type(exc).__name__}: {exc}"[:1000])
         raise
 

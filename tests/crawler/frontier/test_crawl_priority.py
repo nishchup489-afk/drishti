@@ -64,10 +64,8 @@ def test_enqueue_upsert_only_boosts_priority_of_queued_rows():
             statements.append(statement)
             if str(statement).startswith("INSERT"):
                 return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [True]))
-        async def scalar(self, statement):
-            return {} if "source.config" in str(statement) else 0
-        async def scalars(self, statement):
-            return SimpleNamespace(all=lambda: [])
+            # Source state read: (config, page count, known URLs).
+            return SimpleNamespace(one_or_none=lambda: ({}, 0, None))
 
     target = CrawlTargetCreate(source_id=1, fetch_url="https://example.com/a",
                                normalized_url="https://example.com/a", priority=50)
@@ -94,10 +92,8 @@ def test_known_urls_reach_the_upsert_even_when_the_source_is_full():
             if str(statement).startswith("INSERT"):
                 inserted.extend(v for k, v in statement.compile().params.items() if k.startswith("normalized_url"))
                 return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [False]))
-        async def scalar(self, statement):
-            return {"max_pages": 10} if "source.config" in str(statement) else 10
-        async def scalars(self, statement):
-            return SimpleNamespace(all=lambda: ["https://example.com/known"])
+            # The source is full: 10 of 10 pages, one of them already known.
+            return SimpleNamespace(one_or_none=lambda: ({"max_pages": 10}, 10, ["https://example.com/known"]))
 
     targets = [CrawlTargetCreate(source_id=1, fetch_url=u, normalized_url=u)
                for u in ("https://example.com/known", "https://example.com/new")]

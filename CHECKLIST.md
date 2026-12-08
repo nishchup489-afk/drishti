@@ -92,6 +92,11 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 - [x] Offline and database tests for all three ([log](0-project-log/groundwork-0.5-crawl-priority.md))
 - **Done when:** a repeat-discovered or reference page is claimed ahead of a plain page at the same host.
 
+### 0.6 Write path
+- [x] Batch frontier and document writes: multi-row upserts for documents and targets, batched `executemany` for events (`COPY` deferred; see the log)
+- [x] Cut Postgres round trips per page from about 6 to 2 or fewer: 5 → 2 transactions, 25 → 15 statements ([log](0-project-log/groundwork-0.6-write-path.md), [ADR-0056](docs/worker-runtime/ADR-0056-two-transactions-per-page.md))
+- **Done when:** a test fails if a successful page uses more than 2 transactions.
+
 ---
 
 ## Phase 1: History
