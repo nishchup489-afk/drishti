@@ -116,7 +116,17 @@ async def seed(args) -> None:
 
 async def worker(args) -> int:
     import crawler.policy_and_politeness.policy_coordinator as coordinator
+    from sqlalchemy import event
+
     from crawler.worker import runner
+    from db.core.session import engine
+
+    statements = 0
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def count_statement(*_):
+        nonlocal statements
+        statements += 1
 
     async def fake_dns(self, url):
         return ["93.184.216.34"]
@@ -136,10 +146,43 @@ async def worker(args) -> int:
     except TimeoutError:
         pass
     finally:
-        from db.core.session import engine
         await engine.dispose()
         fetcher.log.close()
+        Path(args.log).with_name(f"worker-{os.getpid()}.json").write_text(
+            json.dumps({"pid": os.getpid(), "peak_rss_bytes": peak_rss_bytes(),
+                        "sql_statements": statements}),
+            encoding="utf-8",
+        )
     return 0
+
+
+def peak_rss_bytes() -> int | None:
+    if sys.platform != "win32":
+        import resource
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return peak if sys.platform == "darwin" else peak * 1024
+
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessMemoryCounters(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("page_faults", wintypes.DWORD)] + [
+            (name, ctypes.c_size_t) for name in (
+                "peak_working_set", "working_set", "peak_paged_pool", "paged_pool",
+                "peak_nonpaged_pool", "nonpaged_pool", "pagefile", "peak_pagefile",
+            )
+        ]
+
+    current_process = ctypes.windll.kernel32.GetCurrentProcess
+    current_process.restype = wintypes.HANDLE
+    memory_info = ctypes.windll.psapi.GetProcessMemoryInfo
+    memory_info.argtypes = (wintypes.HANDLE, ctypes.POINTER(ProcessMemoryCounters), wintypes.DWORD)
+    memory_info.restype = wintypes.BOOL
+    counters = ProcessMemoryCounters(size=ctypes.sizeof(ProcessMemoryCounters))
+    if not memory_info(current_process(), ctypes.byref(counters), counters.size):
+        return None
+    return counters.peak_working_set
 
 
 def summarize(log_path: str, args, seconds: float) -> dict:
@@ -179,7 +222,21 @@ async def database_snapshot():
             stats = (await session.execute(text("SELECT xact_commit, xact_rollback, tup_inserted, tup_updated FROM pg_stat_database WHERE datname=current_database()"))).mappings().one()
             summary = (await session.execute(text("SELECT count(*) AS attempts, count(*) FILTER (WHERE finished_at IS NOT NULL) AS finished FROM crawl_attempt"))).mappings().one()
             tables = (await session.execute(text("SELECT relname,n_tup_upd,n_tup_hot_upd,n_dead_tup,pg_total_relation_size(relid) AS bytes FROM pg_stat_user_tables WHERE relname IN ('crawl_target','crawl_event','crawl_attempt') ORDER BY relname"))).mappings().all()
-            return {**dict(stats), **dict(summary), "tables": [dict(row) for row in tables]}
+            workload = (await session.execute(text("""
+                SELECT count(*) FILTER (WHERE a.finished_at IS NOT NULL) AS finished_attempts,
+                       count(*) FILTER (WHERE a.outcome IN ('success', 'not_modified')) AS successful_attempts,
+                       coalesce(sum((a.telemetry->>'pages_fetched')::int), 0) AS pages_fetched,
+                       coalesce(sum((a.telemetry->>'documents_stored')::int), 0) AS documents_stored
+                FROM crawl_attempt a JOIN crawl_target t ON t.id = a.crawl_target_id
+                JOIN source s ON s.id = t.source_id WHERE s.slug LIKE 'fakeweb-%'
+            """))).mappings().one()
+            storage = (await session.execute(text("""
+                SELECT pg_database_size(current_database()) AS database_bytes,
+                       count(*) AS document_rows
+                FROM document d JOIN source s ON s.id = d.source_id WHERE s.slug LIKE 'fakeweb-%'
+            """))).mappings().one()
+            return {**dict(stats), **dict(summary), **dict(storage), "workload": dict(workload),
+                    "tables": [dict(row) for row in tables]}
     finally:
         await engine.dispose()
 
@@ -281,7 +338,12 @@ def main() -> int:
         time.sleep(0.2)
         report = summarize(log, args, time.time() - started)
         after = run(database_snapshot())
+        worker_stats = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in sorted(Path(folder).glob("worker-*.json"))
+        ]
         report.update(run_config=run_config, worker_exit_codes=[process.returncode for process in processes],
+                      worker_stats=worker_stats,
                       database_before=before, database_after=after,
                       committed_transactions=after['xact_commit'] - before['xact_commit'],
                       updated_tuples=after['tup_updated'] - before['tup_updated'])

@@ -76,13 +76,13 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 
 ### 0.3 Baseline numbers
 - [ ] Record the 1.0 baseline in `docs/benchmarks/1.0-baseline.md`: pages/hour, success rate, workers, RAM per worker, DB size per 100k docs
-- [ ] Script to re-run the baseline (`tests/benchmarks/`) against `fake_web_load.py`
+- [x] Script to re-run the baseline (`tests/benchmarks/`) against `fake_web_load.py` ([log](0-project-log/groundwork-0.3-baseline-harness.md))
 - **Done when:** every later phase can show before/after numbers against the same benchmark.
 
 ### 0.4 Record types
-- [ ] Define versioned, immutable record types: `FetchRecord`, `ParsedDocument`, `Version`, `Change`
-- [ ] Each record carries `schema_version`
-- [ ] Put them in one module (`crawler/records.py`) with tests
+- [x] Define versioned, immutable record types: `FetchRecord`, `ParsedDocument`, `Version`, `Change`
+- [x] Each record carries `schema_version`
+- [x] Put them in one module (`crawler/records.py`) with tests ([log](0-project-log/groundwork-0.4-record-types.md))
 - **Done when:** fetch, parse and write stages pass these records instead of ad-hoc dicts.
 
 ### 0.5 Crawl priority
