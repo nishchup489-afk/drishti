@@ -43,6 +43,25 @@ The checklist named `executemany` or `COPY`. Events now go through SQLAlchemy's 
 - Updated fakes for the new statement shapes: [`test_monitoring.py`](../tests/crawler/worker/test_monitoring.py) (FETCH running is a session event, success events reach finalize with their times, failures still checkpoint, the held events survive a storage error), [`test_availability.py`](../tests/crawler/worker/test_availability.py), [`test_ingestion_jobs.py`](../tests/crawler/ingestion/test_ingestion_jobs.py), [`test_sitemap_discovery.py`](../tests/crawler/ingestion/test_sitemap_discovery.py), [`test_scope.py`](../tests/crawler/frontier/test_scope.py) and [`test_crawl_priority.py`](../tests/crawler/frontier/test_crawl_priority.py). The scope test still checks that the page count is read after the lock.
 - With `TEST_DATABASE_URL` set: 772 passed, and the 9 writer database tests in `test_database_writer.py` passed.
 
+## Observed run: one hour against real documentation sites
+
+The principal ran `logs/burst-1h/run_burst.py` (local, not committed). It enables 10 documentation sources (python-docs, fastapi, go-docs, mdn, rust-std, postgres-docs, nodejs-docs, react-docs, typescript-docs, numpy-docs), seeds them, and counts one hour from the first fetched page: 2026-12-08 00:45:26 to 01:45:26 UTC.
+
+| | Value |
+| --- | --- |
+| Pages fetched | 6,543 (1.82 per second) |
+| Documents stored | 6,411 (98% of pages) |
+| Failed or blocked | 33 (10 failed, 23 blocked) |
+| Largest sources | rust-std 1,390 · numpy-docs 1,361 · mdn 1,266 · postgres-docs 1,156 |
+
+Most pages that were fetched but not stored came from nodejs-docs (142 pages, 70 documents) and go-docs (196 pages, 155 documents).
+
+How to read it:
+
+- **Not a 0.6 measurement.** The run started at 19:45 local time and `cd31e5d` was committed at 20:38. The workers ran whatever was in the working tree at 19:45: `1567504` plus some uncommitted 0.6 work. There is no run of the same setup on other code to compare with.
+- **Bound by politeness, not the database.** A 30-second monitor showed the rate falling about threefold over the hour, from roughly 120 new pages per poll at the start to a flat 36 per poll at the end. By the end, four sites carried most of the crawl, and per-host delays set the pace. A real-web crawl of 10 hosts cannot show a database gain. The fixed fake-web workload from 0.3 is the comparison to use.
+- **The live monitor read 6,277 at its last poll; the run's report reads 6,543.** The report was computed about three minutes after the hour ended and counts by fetch time, so it includes pages fetched within the hour but finalized after the last poll. Since 0.6, success telemetry is written only at finalize, so a live count lags by however long pages wait between fetch and finalize.
+
 ## Open questions
 
 - Pages/hour on the 0.3 benchmark has not been re-run. Fewer statements does not prove more throughput; the 0.3 baseline numbers are still to be recorded.
