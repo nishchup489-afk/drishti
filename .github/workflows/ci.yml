@@ -23,21 +23,22 @@ jobs:
           poetry install --no-interaction
       - name: Ruff
         run: poetry run ruff check .
-      - name: Mypy (no new errors)
+      - name: Pyright
         shell: bash
         run: |
-          # Existing annotation debt is held at a fixed count. Lower the
-          # number as errors are fixed; a change that adds one fails here.
-          baseline=79
-          set +e
-          poetry run mypy crawler indexer db core config \
-            --ignore-missing-imports --explicit-package-bases --no-error-summary > mypy.txt
-          set -e
-          count=$(grep -c ": error:" mypy.txt || true)
-          echo "mypy errors: $count (allowed: $baseline)"
-          if [ "$count" -gt "$baseline" ]; then
-            cat mypy.txt
-            echo "::error::mypy reported $count errors, more than the baseline of $baseline"
+          # Lower this limit as existing type errors are fixed.
+          baseline=41
+          report="$RUNNER_TEMP/pyright.json"
+          pyright_status=0
+          poetry run pyright --outputjson crawler indexer db core config > "$report" || pyright_status=$?
+          if (( pyright_status > 1 )); then
+            cat "$report"
+            exit "$pyright_status"
+          fi
+          errors=$(python -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["summary"]["errorCount"])' "$report")
+          echo "Pyright errors: $errors (allowed: $baseline)"
+          if (( errors > baseline )); then
+            cat "$report"
             exit 1
           fi
 
@@ -75,3 +76,21 @@ jobs:
         run: poetry run pytest -q tests/crawler --ignore=tests/crawler/worker/test_live_pipeline.py
       - name: Indexer tests
         run: poetry run pytest -q tests/indexer
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    env:
+      POETRY_VIRTUALENVS_OPTIONS_NO_PIP: "true"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install runtime dependencies
+        run: |
+          pipx install poetry==2.3.4
+          poetry install --only main --no-root --no-interaction
+      - name: Audit runtime dependencies
+        run: |
+          site_packages=$(poetry run python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+          pipx run pip-audit==2.10.1 --strict --path "$site_packages"
