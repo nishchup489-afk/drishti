@@ -68,17 +68,18 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 - [x] Give Developer’s Eye a separate read connection for search and dashboards. Route writes to Drishti-owned data through Drishti and rehearse the cutover on a copy before switching.
 
 ### 0.2 CI
-- [x] GitHub Actions workflow: lint (ruff), type-check (mypy or pyright), `pytest tests/crawler`, `pytest tests/indexer` ([log](0-project-log/groundwork-0.2-ci.md))
+- [x] GitHub Actions runs Ruff, Pyright, `pytest tests/crawler`, and `pytest tests/indexer` with `pytest-asyncio` ([log](0-project-log/groundwork-0.2-ci.md))
 - [x] Postgres service container for the integration tests
 - [x] Secret scanning (copy `secret-scanning.yml` from Developer's Eye)
+- [x] Audit locked runtime dependencies with `pip-audit`
 - [x] Status badge in the README
-- [ ] Make the checks required on `main` (branch protection, a repository setting)
-- **Done when:** every PR runs the full suite automatically and must pass before merge.
+- [x] Make the checks required on `main` ([active GitHub ruleset](https://github.com/nishchup489-afk/drishti/rules/29151411))
+- **Done when:** PRs into `main` automatically run both suites and all five required jobs pass before merge. The crawler suite excludes the live-web smoke test.
 
-### 0.3 Baseline numbers
-- [ ] Record the 1.0 baseline in `docs/benchmarks/1.0-baseline.md`: pages/hour, success rate, workers, RAM per worker, DB size per 100k docs
+### 0.3 Benchmark harness — provisionally complete
+- [x] Use the one-hour live crawl as a provisional estimate. It fetched 6,543 pages and stored 6,411 documents across 10 sources. At the same rate, that projects to 157,032 pages fetched per day and 153,864 documents stored per day.
 - [x] Script to re-run the baseline (`tests/benchmarks/`) against `fake_web_load.py` ([log](0-project-log/groundwork-0.3-baseline-harness.md))
-- **Done when:** every later phase can show before/after numbers against the same benchmark.
+- **Deferred** — Report both daily rates in the harness, run separate one-hour and 24-hour synthetic benchmarks, and record the 1.0 baseline in `docs/benchmarks/1.0-baseline.md` with pages/hour, success rate, workers, RAM per worker, Postgres round trips per page and DB size per 100k docs.
 
 ### 0.4 Record types
 - [x] Define versioned, immutable record types: `FetchRecord`, `ParsedDocument`, `Version`, `Change`
@@ -401,7 +402,7 @@ Public contributor nodes. Only start once Phases 1–3 are solid.
 - [ ] DNS/IP safety policy applies to every fetcher plugin, including the browser
 - [ ] Size and time limits on every parser
 - [ ] No secrets in config files; use env vars
-- [ ] Dependency audit in CI (`pip-audit`)
+- [x] Dependency audit in CI (`pip-audit`)
 
 ### Documentation
 - [ ] Each feature gets a page in `docs/` (what, why, trade-offs)

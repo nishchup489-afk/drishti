@@ -20,6 +20,7 @@ to refresh this index as Markdown pages change.
 - [Groundwork 0.4 — Record types](groundwork-0.4-record-types.md)
 - [Groundwork 0.5 — Crawl priority](groundwork-0.5-crawl-priority.md)
 - [Groundwork 0.6 — Write path](groundwork-0.6-write-path.md)
+- [Groundwork 0.1 — Release closeout](groundwork-release.md)
 
 ## Documentation
 

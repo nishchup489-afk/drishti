@@ -1,6 +1,6 @@
 # Groundwork 0.3 — Baseline harness
 
-December 7, 2026 · Status: harness ready, baseline not yet recorded
+December 9, 2026 · Status: harness verified, provisional live estimate available
 
 Item 0.3 needs a 1.0 baseline that every later phase can compare against. The script that produces it now exists. The recorded numbers do not yet. Codex wrote the harness, and Claude reviewed and documented it.
 
@@ -19,7 +19,7 @@ Item 0.3 needs a 1.0 baseline that every later phase can compare against. The sc
 
 The workload counts only `fakeweb-*` sources, so other rows in the database do not skew it. Each worker writes `worker-<pid>.json` next to its request log, and `fake_web_load.py` adds these files to its report as `worker_stats`.
 
-## Still to do
+## Verification and deferred benchmark
 
 Run it once against a disposable, migrated PostgreSQL database whose name contains `test`, then put the numbers in `docs/benchmarks/1.0-baseline.md`:
 
@@ -28,7 +28,9 @@ $env:BENCH_DATABASE_URL = "postgresql+asyncpg://.../drishti_test"
 poetry run python tests/benchmarks/rerun_baseline.py --output docs/benchmarks/1.0-baseline.json
 ```
 
-Claude could not run this. The session's permissions block reading the database URL from `config/.env.local`, so no baseline numbers exist yet and none are claimed here. The script was compiled and `--help` checked; a full run has not been verified.
+A 12-second smoke run used two workers, four fake hosts and ten pages per host on disposable PostgreSQL 18. It fetched 15 pages, stored 15 documents, and reported 100% successful attempts. This confirms that the harness produces its report end to end.
+
+The [one-hour live crawl](groundwork-0.6-write-path.md#observed-run-one-hour-against-real-documentation-sites) is the provisional estimate. The separate one-hour and 24-hour synthetic runs, daily-rate fields in the harness, and published 1.0 comparison remain deferred.
 
 Caveats for whoever records it:
 

@@ -73,9 +73,9 @@ jobs:
           poetry run alembic downgrade -1
           poetry run alembic upgrade head
       - name: Crawler tests
-        run: poetry run pytest -q tests/crawler --ignore=tests/crawler/worker/test_live_pipeline.py
+        run: poetry run pytest -q -ra tests/crawler --ignore=tests/crawler/worker/test_live_pipeline.py
       - name: Indexer tests
-        run: poetry run pytest -q tests/indexer
+        run: poetry run pytest -q -ra tests/indexer
 
   dependency-audit:
     runs-on: ubuntu-latest
