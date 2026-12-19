@@ -6,13 +6,13 @@ Every push to `main` and every pull request now runs two GitHub Actions workflow
 
 ## What runs
 
-[`ci.yml`](../.github/workflows/ci.yml) has three jobs:
+[`ci.yml`](../../.github/workflows/ci.yml) has three jobs:
 
 - **lint** installs the Poetry lockfile on Python 3.14 and runs Ruff and Pyright.
 - **test** starts a PostgreSQL 17 service with a database named `drishti_ci_test`. It migrates the empty database up, one step down and up again. Then it runs `pytest tests/crawler` and `pytest tests/indexer`. `DATABASE_URL` and `TEST_DATABASE_URL` both point at that database. `test_live_pipeline.py` is skipped because it reaches the real web.
 - **dependency-audit** installs the locked runtime dependencies into a fresh Poetry environment with no bundled `pip`. It runs a pinned `pip-audit` against that environment. The first audit reported a Soup Sieve vulnerability. Updating the lockfile from 3.0.3 to 4.1.4 cleared the finding.
 
-[`secret-scanning.yml`](../.github/workflows/secret-scanning.yml) is adapted from Developer's Eye. gitleaks scans the full history, and a second job fails if any `.env` file is tracked other than the `.env.example` and `.env.local.example` templates. The Developer's Eye check for a reporting key in `backend/.env.example` was dropped because Drishti has no such file.
+[`secret-scanning.yml`](../../.github/workflows/secret-scanning.yml) is adapted from Developer's Eye. gitleaks scans the full history, and a second job fails if any `.env` file is tracked other than the `.env.example` and `.env.local.example` templates. The Developer's Eye check for a reporting key in `backend/.env.example` was dropped because Drishti has no such file.
 
 ## Lint and type-check choices
 

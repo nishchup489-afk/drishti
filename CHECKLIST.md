@@ -68,7 +68,7 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 - [x] Give Developer’s Eye a separate read connection for search and dashboards. Route writes to Drishti-owned data through Drishti and rehearse the cutover on a copy before switching.
 
 ### 0.2 CI
-- [x] GitHub Actions runs Ruff, Pyright, `pytest tests/crawler`, and `pytest tests/indexer` with `pytest-asyncio` ([log](0-project-log/groundwork-0.2-ci.md))
+- [x] GitHub Actions runs Ruff, Pyright, `pytest tests/crawler`, and `pytest tests/indexer` with `pytest-asyncio` ([log](0-project-log/groundwork/groundwork-0.2-ci.md))
 - [x] Postgres service container for the integration tests
 - [x] Secret scanning (copy `secret-scanning.yml` from Developer's Eye)
 - [x] Audit locked runtime dependencies with `pip-audit`
@@ -78,25 +78,25 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 
 ### 0.3 Benchmark harness — provisionally complete
 - [x] Use the one-hour live crawl as a provisional estimate. It fetched 6,543 pages and stored 6,411 documents across 10 sources. At the same rate, that projects to 157,032 pages fetched per day and 153,864 documents stored per day.
-- [x] Script to re-run the baseline (`tests/benchmarks/`) against `fake_web_load.py` ([log](0-project-log/groundwork-0.3-baseline-harness.md))
+- [x] Script to re-run the baseline (`tests/benchmarks/`) against `fake_web_load.py` ([log](0-project-log/groundwork/groundwork-0.3-baseline-harness.md))
 - **Deferred** — Report both daily rates in the harness, run separate one-hour and 24-hour synthetic benchmarks, and record the 1.0 baseline in `docs/benchmarks/1.0-baseline.md` with pages/hour, success rate, workers, RAM per worker, Postgres round trips per page and DB size per 100k docs.
 
 ### 0.4 Record types
 - [x] Define versioned, immutable record types: `FetchRecord`, `ParsedDocument`, `Version`, `Change`
 - [x] Each record carries `schema_version`
-- [x] Put them in one module (`crawler/records.py`) with tests ([log](0-project-log/groundwork-0.4-record-types.md))
+- [x] Put them in one module (`crawler/records.py`) with tests ([log](0-project-log/groundwork/groundwork-0.4-record-types.md))
 - **Done when:** fetch, parse and write stages pass these records instead of ad-hoc dicts.
 
 ### 0.5 Crawl priority
 - [x] Call `calculate_priority()` from `_create_discovered_targets()` so discovered URLs stop defaulting to 0
 - [x] Inlink boost: `ON CONFLICT ... DO UPDATE SET priority = priority + k` in the enqueue upsert, only on queued rows
 - [x] `claim_targets` claims a host's targets by priority, with depth only breaking ties
-- [x] Offline and database tests for all three ([log](0-project-log/groundwork-0.5-crawl-priority.md))
+- [x] Offline and database tests for all three ([log](0-project-log/groundwork/groundwork-0.5-crawl-priority.md))
 - **Done when:** a repeat-discovered or reference page is claimed ahead of a plain page at the same host.
 
 ### 0.6 Write path
 - [x] Batch frontier and document writes: multi-row upserts for documents and targets, batched `executemany` for events (`COPY` deferred; see the log)
-- [x] Cut Postgres round trips per page from about 6 to 2 or fewer: 5 → 2 transactions, 25 → 15 statements ([log](0-project-log/groundwork-0.6-write-path.md), [ADR-0056](docs/worker-runtime/ADR-0056-two-transactions-per-page.md))
+- [x] Cut Postgres round trips per page from about 6 to 2 or fewer: 5 → 2 transactions, 25 → 15 statements ([log](0-project-log/groundwork/groundwork-0.6-write-path.md), [ADR-0056](docs/worker-runtime/ADR-0056-two-transactions-per-page.md))
 - **Done when:** a test fails if a successful page uses more than 2 transactions.
 
 ---
@@ -106,6 +106,9 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 
 ### 1.1 Conditional GET
+
+[Project log on HTTP validators and content fingerprints](0-project-log/M1/1.1/etag-and-last-modified.md)
+
 - [ ] Add `etag` and `last_modified` columns (on the crawl target or document; pick one and document why)
 - [ ] Save `ETag` and `Last-Modified` from every successful response
 - [ ] Send `If-None-Match` / `If-Modified-Since` on revisits (`crawler/fetcher/fetch.py`)

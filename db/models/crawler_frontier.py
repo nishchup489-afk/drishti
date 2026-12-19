@@ -145,6 +145,17 @@ class CrawlTarget(Base):
         server_default=text("0"),
     )
 
+    # a server-generated identifier representing a particular version of a web resource.
+    etag: Mapped[str | None] = mapped_column(
+        Text , nullable=True
+    )
+
+    # when the website reports that its content changed.
+    last_modified_at : Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
     # Last Successful/Attempted Fetch
     last_fetched_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

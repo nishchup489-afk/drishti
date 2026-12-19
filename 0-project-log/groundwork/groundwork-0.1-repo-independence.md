@@ -2,11 +2,11 @@
 
 December 7, 2026
 
-Drishti runs as a standalone, general-purpose crawler and indexer with its own PostgreSQL schema and Python environment. Developer’s Eye uses Drishti to crawl and index coding-related content. The [Groundwork 0.1 checklist](../CHECKLIST.md#01-repo-independence) is complete through the database cutover rehearsal.
+Drishti runs as a standalone, general-purpose crawler and indexer with its own PostgreSQL schema and Python environment. Developer’s Eye uses Drishti to crawl and index coding-related content. The [Groundwork 0.1 checklist](../../CHECKLIST.md#01-repo-independence) is complete through the database cutover rehearsal.
 
 ## Model and migration ownership
 
-Chose Drishti’s [`db/models/`](../db/models/) as the home for crawler and indexer models. The move includes the crawler modules `crawl_attempt`, `crawl_host`, `crawler_frontier`, `documents`, `robot_cache`, and `source`, along with index data, vocabulary, and monitoring. Drishti also owns the [database settings](../db/core/settings.py) and [async session factory](../db/core/session.py) used by its workers.
+Chose Drishti’s [`db/models/`](../../db/models/) as the home for crawler and indexer models. The move includes the crawler modules `crawl_attempt`, `crawl_host`, `crawler_frontier`, `documents`, `robot_cache`, and `source`, along with index data, vocabulary, and monitoring. Drishti also owns the [database settings](../../db/core/settings.py) and [async session factory](../../db/core/session.py) used by its workers.
 
 | Area | Tables |
 | --- | --- |
@@ -15,12 +15,12 @@ Chose Drishti’s [`db/models/`](../db/models/) as the home for crawler and inde
 | Worker monitoring | `crawl_event`, `crawl_worker`, `indexer_worker` |
 | Index and vocabulary | `search_index`, `search_terms`, `vocabulary_change` |
 
-Drishti’s [Alembic baseline `0001`](../db/migrations/versions/0001_drishti_postgresql_baseline.py) creates all 12 tables, enables `pg_trgm`, and installs the host-registration trigger. Drishti records its revision in `drishti_alembic_version`. Developer’s Eye’s shared deployment uses its existing migration chain, from `715c87a9c745` through `a7d3e9f1c2b4`, tracked in `alembic_version`. Drishti’s baseline was upgraded, downgraded, and reapplied on disposable PostgreSQL. `alembic check` found no pending schema changes.
+Drishti’s [Alembic baseline `0001`](../../db/migrations/versions/0001_drishti_postgresql_baseline.py) creates all 12 tables, enables `pg_trgm`, and installs the host-registration trigger. Drishti records its revision in `drishti_alembic_version`. Developer’s Eye’s shared deployment uses its existing migration chain, from `715c87a9c745` through `a7d3e9f1c2b4`, tracked in `alembic_version`. Drishti’s baseline was upgraded, downgraded, and reapplied on disposable PostgreSQL. `alembic check` found no pending schema changes.
 
 ## Standalone dependencies and setup
 
-- Removed the Developer’s Eye `backend` path dependency from [`pyproject.toml`](../pyproject.toml) and regenerated [`poetry.lock`](../poetry.lock). A subsequent `poetry lock` run in a clean clone reproduced the committed lockfile byte for byte.
-- Rewrote [Getting started](../README.md#getting-started) to cover the database configuration, dependency installation, migration, source bootstrap, crawler, and indexer. The setup uses a standalone Drishti clone.
+- Removed the Developer’s Eye `backend` path dependency from [`pyproject.toml`](../../pyproject.toml) and regenerated [`poetry.lock`](../../poetry.lock). A subsequent `poetry lock` run in a clean clone reproduced the committed lockfile byte for byte.
+- Rewrote [Getting started](../../README.md#getting-started) to cover the database configuration, dependency installation, migration, source bootstrap, crawler, and indexer. The setup uses a standalone Drishti clone.
 
 ## Backend imports, monitoring, and reporting
 

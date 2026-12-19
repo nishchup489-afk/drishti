@@ -2,7 +2,7 @@
 
 December 9, 2026
 
-Drishti runs as a standalone crawler and indexer. This release captures the six areas in the [Groundwork checklist](../CHECKLIST.md#phase-0-groundwork) and records the verification and work that carries forward.
+Drishti runs as a standalone crawler and indexer. This release captures the six areas in the [Groundwork checklist](../../CHECKLIST.md#phase-0-groundwork) and records the verification and work that carries forward.
 
 ## Standalone repository and database
 
@@ -27,5 +27,5 @@ The [one-hour live crawl](groundwork-0.6-write-path.md#observed-run-one-hour-aga
 ## Remaining work
 
 - The checklist keeps the benchmark provisional. The one-hour and 24-hour synthetic comparisons, daily-rate fields in the harness, and published 1.0 baseline remain open.
-- The broader Narvis M0 roadmap also mentions the admin panel. The repository schedules the control panel under [Phase 3.4](../CHECKLIST.md#34-control-panel).
+- The broader Narvis M0 roadmap also mentions the admin panel. The repository schedules the control panel under [Phase 3.4](../../CHECKLIST.md#34-control-panel).
 - The history, quality, scale, open-network and Drishti 2.0 release items retain their own checklist and acceptance criteria.
