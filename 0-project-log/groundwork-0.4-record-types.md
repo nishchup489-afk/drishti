@@ -2,7 +2,7 @@
 
 December 7, 2026
 
-The fetch, parse and write stages now pass versioned, immutable records instead of mutable dataclasses and dicts. All four live in one module, [`crawler/records.py`](../crawler/records.py), and every record carries `schema_version`. Codex wrote most of this change, and Claude finished it: the remaining failing tests, the test catalogue and this record.
+The fetch, parse and write stages now pass versioned, immutable records instead of mutable dataclasses and dicts. All four live in one module, [`crawler/records.py`](../crawler/records.py), and every record carries `schema_version`.
 
 ## The records
 

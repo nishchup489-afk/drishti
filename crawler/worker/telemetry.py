@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 worker_id: ContextVar[str | None] = ContextVar("crawler_worker_id", default=None)
 active_targets: ContextVar[dict | None] = ContextVar("crawler_active_targets", default=None)
 
-
+# async with factory() as session, session.begin():
+#     event(session, attempt_id, stage, outcome, details)
 def event(session, attempt_id, stage, outcome, details=None, at=None):
     """Queue one event. `at` keeps the real time of an event written later."""
     values = {"created_at": at} if at is not None else {}

@@ -24,7 +24,8 @@ def setup_logging(level: str = "INFO") -> None:
         show_time=True,
         show_level=True,
         show_path=False,
-        rich_tracebacks=True,
+        # ElementTree ParseError can carry an exception in SyntaxError.msg.
+        rich_tracebacks=False,
         markup=False,
     )
     console.setLevel(log_level)
@@ -36,7 +37,8 @@ def setup_logging(level: str = "INFO") -> None:
     if write_file:
         log_dir = Path.cwd() / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
-        file_handler = RotatingFileHandler(log_dir / "crawler.log", maxBytes=10 * 1024 * 1024,
+        # Each process must own its rollover files. Windows rejects renaming an open file.
+        file_handler = RotatingFileHandler(log_dir / f"crawler-{os.getpid()}.log", maxBytes=10 * 1024 * 1024,
                                            backupCount=5, encoding="utf-8")
         file_handler.setLevel(logging.DEBUG)
         file_handler.setFormatter(logging.Formatter("%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"))

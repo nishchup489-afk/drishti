@@ -79,7 +79,7 @@ It is designed for one person or a small team crawling a focused slice of the we
 
 - **Node-based crawling.** Workers on multiple machines lease work from one frontier. They run on machines we control first; public contributor nodes come later (see [Roadmap](#roadmap)).
 - **Adaptive concurrency.** Each worker scales its concurrency to the device's CPU and memory.
-- **Control panel.** Live view of the frontier, workers, hosts, blocks and crawl jobs. Read-only first, then controls.
+- **Control panel.** The [read-only terminal monitor](docs/monitoring-and-telemetry/terminal-monitor.md) shows throughput, frontier counts, workers and failed or blocked attempts. Host and crawl job views and controls are planned.
 - **Multiple crawl modes,** chosen per job: sitemap/feed-driven, incremental change monitor, focused (vertical), single-site deep crawl, and on-demand API fetch.
 - **Pluggable storage.** One storage interface, shipped with PostgreSQL and filesystem / S3-compatible implementations.
 - **URLFrontier-compatible API.** Drishti's frontier will speak the [URLFrontier](https://github.com/crawler-commons/url-frontier) API so other crawlers can use it.
@@ -183,7 +183,7 @@ This schema is a proposal, not an implemented API.
 
 ## Getting started
 
-The standalone setup requires Python 3.14+, Poetry, and PostgreSQL. Create an empty database named `drishti`. Install the dependencies from `poetry.lock` and copy the [database settings template](config/.env.example).
+The standalone setup requires Python 3.14 or later in the 3.x series, Poetry, and PostgreSQL. Create an empty database named `drishti`. Install the dependencies from `poetry.lock` and copy the [database settings template](config/.env.example).
 
 ```bash
 git clone https://github.com/nishchup489-afk/drishti.git
@@ -221,8 +221,13 @@ Commands:
 | `crawler.worker.runner --forever` | Run a crawl worker |
 | `crawler.worker.runner --balanced` | Run crawl workers with a [mode](#modes) |
 | `indexer.worker.runner --forever` | Run an indexing worker |
+| `poetry run drishti monitor` | Watch the crawl from a read-only terminal dashboard |
 
 Exported environment variables take precedence over the database settings in `config/.env`.
+
+### Monitor the crawl
+
+Open a second Wave terminal block at the repository root and run `poetry run drishti monitor`. It uses the same PostgreSQL settings as the crawler. See the [terminal monitor guide](docs/monitoring-and-telemetry/terminal-monitor.md) for keyboard shortcuts, options and metric definitions.
 
 ### Modes
 
@@ -245,6 +250,8 @@ poetry run python -m crawler.worker.runner --balanced
 A mode runs with `--forever` unless you also pass `--once`. A flag you type wins over the mode, so `--balanced --concurrency 60` keeps everything else from balanced. With no mode and no flags the runner uses its old defaults. `--workers`, `--db-pool-size` and `--db-max-overflow` set the process count and the per-worker database pool without environment variables.
 
 When a run needs more than one worker or a different database pool, the runner becomes a supervisor. It starts one child runner per worker with `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` set, passes on SIGTERM, and exits with the worst child exit code. Ctrl+C reaches every process in the console, so each worker stops cleanly. On Windows a terminated child is killed outright; its claimed URLs come back when their lease expires.
+
+Each crawler process writes its own rotating `logs/crawler-<pid>.log` file. The worker PIDs are listed at startup and in the terminal monitor. Set `CRAWLER_LOG_TO_FILE=false` in the shell before starting the crawler to use console logging only. See the [crawler logging and restart guide](docs/worker-runtime/ADR-0057-per-process-crawler-logs.md).
 
 At startup each process logs a `RUN CONFIG` line with the resolved values and warns about settings that run slow: batch below 5, batch above concurrency, `--source-id` with `--forever`, and a run that needs close to Postgres `max_connections` (workers × (pool + overflow) + 10). The numbers behind each mode, the sizing formulas and the benchmark evidence are in [the recommended settings](config/docs/recommended_settings.md). The presets live in `RUN_MODES` in [`config/crawler.py`](config/crawler.py).
 
