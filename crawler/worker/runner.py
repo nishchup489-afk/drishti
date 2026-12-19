@@ -715,7 +715,11 @@ def cli(argv: list[str] | None = None) -> int:
         run_async(check_connection_budget(resolved.connections_needed))
     if resolved.needs_supervisor:
         return supervise(resolved, args.log_level)
-    return run_async(main(resolved.config, min_interval_seconds=resolved.min_interval_seconds))
+    try:
+        return run_async(main(resolved.config, min_interval_seconds=resolved.min_interval_seconds))
+    except KeyboardInterrupt:
+        # asyncio.run has already cancelled the worker and waited for cleanup.
+        return 0
 
 
 if __name__ == "__main__":

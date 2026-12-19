@@ -56,6 +56,98 @@ async def _daily_metric(session: AsyncSession, since: datetime, timestamp, value
     return dict(rows)
 
 
+async def frontier_counts(
+    session: AsyncSession, *, now: datetime, source_id: int | None = None,
+) -> dict[str, int]:
+    """Count due and scheduled targets and active and expired leases."""
+    filters = [CrawlTarget.source_id == source_id] if source_id is not None else []
+    target_counts = (
+        await session.execute(
+            select(
+                func.count(CrawlTarget.id).filter(
+                    and_(
+                        CrawlTarget.state == "queued",
+                        CrawlTarget.next_fetch_at <= now,
+                    )
+                ),
+                func.count(CrawlTarget.id).filter(
+                    and_(
+                        CrawlTarget.state == "queued",
+                        CrawlTarget.next_fetch_at > now,
+                    )
+                ),
+                func.count(CrawlTarget.id).filter(
+                    and_(
+                        CrawlTarget.state == "leased",
+                        CrawlTarget.lease_until > now,
+                    )
+                ),
+                func.count(CrawlTarget.id).filter(
+                    and_(
+                        CrawlTarget.state == "leased",
+                        (CrawlTarget.lease_until <= now)
+                        | CrawlTarget.lease_until.is_(None),
+                    )
+                ),
+            ).where(*filters)
+        )
+    ).one()
+    due, scheduled, active_leases, expired_leases = map(int, target_counts)
+    return {
+        "queued_due": due,
+        "queued_scheduled": scheduled,
+        "leases_active": active_leases,
+        "leases_expired": expired_leases,
+    }
+
+
+async def recent_failed_attempts(
+    session: AsyncSession, *, since: datetime, limit: int, source_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Return recent failed and blocked attempts even without stage events."""
+    if not limit:
+        return []
+    filters = [CrawlTarget.source_id == source_id] if source_id is not None else []
+    error_rows = (
+        await session.execute(
+            select(
+                CrawlAttempt.id,
+                CrawlAttempt.crawl_target_id,
+                CrawlAttempt.started_at,
+                CrawlAttempt.finished_at,
+                CrawlAttempt.outcome,
+                CrawlAttempt.http_status,
+                CrawlAttempt.error_message,
+                CrawlTarget.fetch_url,
+                Source.slug,
+            )
+            .join(CrawlTarget, CrawlTarget.id == CrawlAttempt.crawl_target_id)
+            .join(Source, Source.id == CrawlTarget.source_id)
+            .where(
+                CrawlAttempt.started_at >= since,
+                CrawlAttempt.outcome.in_(("failed", "blocked")),
+                *filters,
+            )
+            .order_by(CrawlAttempt.started_at.desc(), CrawlAttempt.id.desc())
+            .limit(limit)
+        )
+    ).all()
+    return [
+        {
+            "attempt_id": int(row.id),
+            "target_id": int(row.crawl_target_id),
+            "source": row.slug,
+            "url": row.fetch_url,
+            "outcome": row.outcome,
+            "http_status": row.http_status,
+            "error": row.error_message,
+            "started_at": _utc(row.started_at),
+            "finished_at": _utc(row.finished_at),
+        }
+        for row in error_rows
+    ]
+
+
 async def build_report(
     session: AsyncSession,
     *,
@@ -107,38 +199,7 @@ async def build_report(
     ).all():
         target_states[str(state)] = int(count)
 
-    target_counts = (
-        await session.execute(
-            select(
-                func.count(CrawlTarget.id).filter(
-                    and_(
-                        CrawlTarget.state == "queued",
-                        CrawlTarget.next_fetch_at <= now,
-                    )
-                ),
-                func.count(CrawlTarget.id).filter(
-                    and_(
-                        CrawlTarget.state == "queued",
-                        CrawlTarget.next_fetch_at > now,
-                    )
-                ),
-                func.count(CrawlTarget.id).filter(
-                    and_(
-                        CrawlTarget.state == "leased",
-                        CrawlTarget.lease_until > now,
-                    )
-                ),
-                func.count(CrawlTarget.id).filter(
-                    and_(
-                        CrawlTarget.state == "leased",
-                        (CrawlTarget.lease_until <= now)
-                        | CrawlTarget.lease_until.is_(None),
-                    )
-                ),
-            )
-        )
-    ).one()
-    due, scheduled, active_leases, expired_leases = map(int, target_counts)
+    frontier = await frontier_counts(session, now=now)
 
     # ------------------------------------------------------------------
     # 3. Document store and PostgreSQL full-text index state.
@@ -342,45 +403,7 @@ async def build_report(
     # ------------------------------------------------------------------
     # 8. Latest failed/blocked attempts with joined URL and source.
     # ------------------------------------------------------------------
-    errors: list[dict[str, Any]] = []
-    if recent_errors:
-        error_rows = (
-            await session.execute(
-                select(
-                    CrawlAttempt.id,
-                    CrawlAttempt.crawl_target_id,
-                    CrawlAttempt.started_at,
-                    CrawlAttempt.finished_at,
-                    CrawlAttempt.outcome,
-                    CrawlAttempt.http_status,
-                    CrawlAttempt.error_message,
-                    CrawlTarget.fetch_url,
-                    Source.slug,
-                )
-                .join(CrawlTarget, CrawlTarget.id == CrawlAttempt.crawl_target_id)
-                .join(Source, Source.id == CrawlTarget.source_id)
-                .where(
-                    CrawlAttempt.started_at >= since,
-                    CrawlAttempt.outcome.in_(("failed", "blocked")),
-                )
-                .order_by(CrawlAttempt.started_at.desc(), CrawlAttempt.id.desc())
-                .limit(recent_errors)
-            )
-        ).all()
-        errors = [
-            {
-                "attempt_id": int(row.id),
-                "target_id": int(row.crawl_target_id),
-                "source": row.slug,
-                "url": row.fetch_url,
-                "outcome": row.outcome,
-                "http_status": row.http_status,
-                "error": row.error_message,
-                "started_at": _utc(row.started_at),
-                "finished_at": _utc(row.finished_at),
-            }
-            for row in error_rows
-        ]
+    errors = await recent_failed_attempts(session, since=since, limit=recent_errors)
 
     return {
         "generated_at": now.isoformat(),
@@ -397,10 +420,7 @@ async def build_report(
         "frontier": {
             "total": sum(target_states.values()),
             "by_state": target_states,
-            "queued_due": due,
-            "queued_scheduled": scheduled,
-            "leases_active": active_leases,
-            "leases_expired": expired_leases,
+            **frontier,
         },
         "documents": {
             "total": docs_total,

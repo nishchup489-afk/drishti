@@ -1,0 +1,327 @@
+"""Standalone read-only crawl monitor for a Wave or SSH terminal."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import sys
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Any
+
+import typer
+from asyncpg import PostgresError
+from rich.console import Console
+from rich.table import Table
+from rich.text import Text
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from textual import on
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.widgets import DataTable, Footer, Label, Static
+from textual.worker import Worker
+
+from crawler.worker.monitoring import completed_last_five_minutes, inspect_attempt, worker_statuses
+from crawler.worker.reporting import frontier_counts, recent_failed_attempts
+from db.core.session import SessionFactory, engine
+
+
+QUERY_ERRORS = (OSError, SQLAlchemyError, PostgresError)
+CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+WORKER_COLUMNS = (("Status", 7), ("Heartbeat", 9), ("Active", 6), ("Host / PID", 28))
+FAILURE_COLUMNS = (("Time UTC", 8), ("Outcome", 7), ("HTTP", 4), ("Source", 13), ("URL", 33))
+
+
+@dataclass
+class Snapshot:
+    at: datetime
+    completed: int
+    frontier: dict[str, int]
+    workers: list[dict[str, Any]]
+    failures: list[dict[str, Any]]
+
+    def summary(self) -> Text:
+        online = sum(worker["status"] == "online" for worker in self.workers)
+        line = Text()
+        line.append(f"{self.completed / 300:.2f}", style="bold cyan")
+        line.append(" URLs/s (5 min)   ")
+        line.append(f"{online}", style="bold cyan")
+        line.append(" workers online")
+        if len(self.workers) == 50:
+            line.append(" (latest 50)", style="dim")
+        line.append("\n")
+        line.append(f"{self.frontier['queued_due']:,}", style="bold cyan")
+        line.append(" due   ")
+        expired = self.frontier["leases_expired"]
+        line.append(f"{expired:,}", style="bold yellow" if expired else "bold cyan")
+        line.append(" expired leases")
+        return line
+
+
+@asynccontextmanager
+async def read_only_session():
+    async with asyncio.timeout(10), SessionFactory() as session, session.begin():
+        await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        yield session
+
+
+async def load_snapshot(source_id: int | None) -> Snapshot:
+    now = datetime.now(timezone.utc)
+    async with read_only_session() as session:
+        completed = await completed_last_five_minutes(session, now=now, source_id=source_id)
+        frontier = await frontier_counts(session, now=now, source_id=source_id)
+        workers = await worker_statuses(session, now=now)
+        failures = await recent_failed_attempts(session, since=now - timedelta(days=1), limit=30, source_id=source_id)
+    return Snapshot(now, completed, frontier, workers, failures)
+
+
+def clean(value: object) -> str:
+    return "—" if value is None else CONTROLS.sub(" ", str(value))
+
+
+def clock(stamp: str | None) -> str:
+    return datetime.fromisoformat(stamp).strftime("%H:%M:%S") if stamp else "—"
+
+
+def age(seconds: int) -> str:
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+
+
+def worker_cells(worker: dict[str, Any], now: datetime) -> tuple[Text, ...]:
+    status = worker["status"]
+    heartbeat = datetime.fromisoformat(worker["heartbeat_at"])
+    heartbeat_age = age(max(0, int((now - heartbeat).total_seconds())))
+    color = {"online": "green", "offline": "yellow", "stopped": "dim"}[status]
+    return (
+        Text(status, style=color), Text(heartbeat_age), Text(str(len(worker["active_targets"]))),
+        Text(f"{clean(worker['hostname'])} / {worker['pid']}"),
+    )
+
+
+def failure_cells(attempt: dict[str, Any]) -> tuple[Text, ...]:
+    outcome = attempt["outcome"]
+    return (
+        Text(clock(attempt["started_at"])), Text(outcome, style="red" if outcome == "failed" else "yellow"),
+        Text(clean(attempt["http_status"])), Text(clean(attempt["source"])), Text(clean(attempt["url"])),
+    )
+
+
+def database_error(error: Exception) -> str:
+    if isinstance(error, TimeoutError):
+        return "Database read timed out"
+    cause = getattr(error, "orig", error)
+    code = getattr(cause, "sqlstate", None)
+    if code in {"42P01", "42703"}:
+        return "Monitoring schema is missing or outdated. Check Drishti migrations"
+    return f"Database read failed ({code or type(cause).__name__}). Check the Drishti database connection"
+
+
+class AttemptScreen(ModalScreen[None]):
+    BINDINGS = [Binding("escape", "dismiss", "Close")]
+
+    def __init__(self, attempt_id: int) -> None:
+        super().__init__()
+        self.attempt_id = attempt_id
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="attempt-dialog"):
+            yield Label(f"Attempt #{self.attempt_id}", classes="section-title")
+            with VerticalScroll(id="attempt-scroll"):
+                yield Static("Loading attempt…", id="attempt-detail", markup=False)
+            yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one("#attempt-scroll").focus()
+        self.run_worker(self.load_attempt())
+
+    async def load_attempt(self) -> None:
+        detail = self.query_one("#attempt-detail", Static)
+        try:
+            async with read_only_session() as session:
+                attempt = await inspect_attempt(session, self.attempt_id)
+        except QUERY_ERRORS as error:
+            detail.update(database_error(error))
+            return
+        if attempt is None:
+            detail.update("This attempt is no longer available.")
+            return
+
+        content = Text()
+        for label, value in (
+            ("URL", attempt["url"]), ("Source", attempt["source"]), ("Outcome", attempt["outcome"]),
+            ("HTTP", attempt["http_status"]), ("Started", attempt["started_at"]),
+            ("Finished", attempt["finished_at"]), ("Error", attempt["error"]),
+        ):
+            content.append(f"{label}  ", style="bold cyan")
+            content.append(clean(value) + "\n")
+
+        content.append("\nStage events (UTC)\n", style="bold cyan")
+        if not attempt["events"]:
+            content.append("No stage events recorded.\n", style="dim")
+        for event in attempt["events"]:
+            content.append(f"{clock(event['at'])}  {clean(event['stage'])}  {clean(event['outcome'])}\n")
+        detail.update(content)
+
+
+class Monitor(App[None]):
+    BINDINGS = [Binding("r", "refresh_snapshot", "Refresh"), Binding("q", "quit", "Quit")]
+    CSS = """
+    Screen { background: $surface; }
+    #title { width: 1fr; padding: 0 1; text-style: bold; background: $primary-darken-3; }
+    #status { width: 1fr; height: auto; padding: 0 1; color: $text-muted; }
+    #status.stale { color: $warning; }
+    #summary { height: auto; padding: 0 1; margin-bottom: 1; }
+    #panels { height: 1fr; }
+    #tables { height: 100%; min-height: 10; padding: 0 1; }
+    .section { height: 1fr; min-height: 5; }
+    .section-title { text-style: bold; padding: 0 1; background: $primary-darken-3; }
+    .hint { color: $text-muted; padding: 0 1; }
+    DataTable { height: 1fr; scrollbar-size: 1 1; }
+    AttemptScreen { align: center middle; background: $background 70%; }
+    #attempt-dialog { width: 92%; max-width: 112; height: 90%; border: round $primary; background: $surface; }
+    #attempt-scroll { height: 1fr; padding: 1; }
+    #attempt-detail { height: auto; }
+    """
+
+    def __init__(self, refresh: int, source_id: int | None) -> None:
+        super().__init__()
+        self.refresh_seconds = refresh
+        self.source_id = source_id
+        self.snapshot_at: datetime | None = None
+        self.refresh_task: Worker[None] | None = None
+        self.attempt_ids: list[str] = []
+
+    def compose(self) -> ComposeResult:
+        scope = "All sources" if self.source_id is None else f"Source #{self.source_id}"
+        yield Label(f"Drishti Monitor   ·   Read only   ·   {scope}", id="title")
+        yield Label("Connecting to PostgreSQL…", id="status", markup=False)
+        yield Static(id="summary")
+        with VerticalScroll(id="panels"):
+            with Vertical(id="tables"):
+                with Vertical(classes="section"):
+                    yield Label("Workers · all sources", classes="section-title")
+                    yield Label("Waiting for snapshot…", id="worker-hint", classes="hint")
+                    yield DataTable(id="workers", show_cursor=False, zebra_stripes=True)
+                with Vertical(classes="section"):
+                    yield Label("Failed & blocked attempts · last 24h", classes="section-title")
+                    yield Label("Waiting for snapshot…", id="failure-hint", classes="hint")
+                    yield DataTable(id="failures", cursor_type="row", zebra_stripes=True)
+        yield Footer()
+
+    def on_mount(self) -> None:
+        for table_id, columns in (("#workers", WORKER_COLUMNS), ("#failures", FAILURE_COLUMNS)):
+            table = self.query_one(table_id, DataTable)
+            for label, width in columns:
+                table.add_column(label, width=width)
+        self.query_one("#failures", DataTable).focus()
+        self.set_interval(self.refresh_seconds, self.action_refresh_snapshot)
+        self.action_refresh_snapshot()
+
+    def action_refresh_snapshot(self) -> None:
+        if self.refresh_task is None or self.refresh_task.is_finished:
+            self.refresh_task = self.run_worker(self.refresh_snapshot())
+
+    async def refresh_snapshot(self) -> None:
+        status = self.query_one("#status", Label)
+        try:
+            snapshot = await load_snapshot(self.source_id)
+        except QUERY_ERRORS as error:
+            last = f"Stale · last snapshot {self.snapshot_at:%H:%M:%S} UTC" if self.snapshot_at else "Waiting for first snapshot"
+            status.set_class(True, "stale")
+            status.update(f"{last} · {database_error(error)}")
+            return
+
+        self.snapshot_at = snapshot.at
+        status.set_class(False, "stale")
+        status.update(f"Updated {snapshot.at:%H:%M:%S} UTC   ·   Refresh {self.refresh_seconds}s")
+        self.query_one("#summary", Static).update(snapshot.summary())
+
+        workers = self.query_one("#workers", DataTable)
+        workers.clear()
+        for worker in snapshot.workers:
+            workers.add_row(*worker_cells(worker, snapshot.at))
+        workers.display = bool(snapshot.workers)
+        worker_hint = self.query_one("#worker-hint", Label)
+        worker_hint.update("No worker heartbeats recorded.")
+        worker_hint.display = not snapshot.workers
+
+        failures = self.query_one("#failures", DataTable)
+        row = failures.cursor_row
+        selected = self.attempt_ids[row] if 0 <= row < len(self.attempt_ids) else None
+        failures.clear()
+        self.attempt_ids = [str(attempt["attempt_id"]) for attempt in snapshot.failures]
+        for key, attempt in zip(self.attempt_ids, snapshot.failures, strict=True):
+            failures.add_row(*failure_cells(attempt), key=key)
+        if selected is not None and selected in self.attempt_ids:
+            failures.move_cursor(row=self.attempt_ids.index(selected))
+        hint = "Enter to inspect an attempt" if snapshot.failures else "No failed or blocked attempts in this window."
+        self.query_one("#failure-hint", Label).update(hint)
+
+    @on(DataTable.RowSelected, "#failures")
+    def show_attempt(self, event: DataTable.RowSelected) -> None:
+        if event.row_key.value is not None:
+            self.push_screen(AttemptScreen(int(event.row_key.value)))
+
+
+def print_snapshot(snapshot: Snapshot, source_id: int | None) -> None:
+    console = Console()
+    scope = "All sources" if source_id is None else f"Source #{source_id}"
+    console.print(f"[bold]Drishti Monitor[/] · Read only · {scope} · {snapshot.at:%Y-%m-%d %H:%M:%S} UTC")
+    console.print(snapshot.summary())
+    for title, columns, rows in (
+        ("Workers · all sources", WORKER_COLUMNS, [worker_cells(row, snapshot.at) for row in snapshot.workers]),
+        ("Failed & blocked attempts · last 24h", FAILURE_COLUMNS, [failure_cells(row) for row in snapshot.failures]),
+    ):
+        if not rows:
+            console.print(f"{title} · none")
+            continue
+        table = Table(title=title, title_justify="left", box=None)
+        for label, width in columns:
+            table.add_column(label, max_width=width, overflow="ellipsis")
+        for row in rows:
+            table.add_row(*row)
+        console.print(table)
+
+
+async def run_monitor(refresh: int, source_id: int | None, once: bool) -> None:
+    engine.echo = False
+    try:
+        if once:
+            print_snapshot(await load_snapshot(source_id), source_id)
+        else:
+            await Monitor(refresh, source_id).run_async()
+    finally:
+        await engine.dispose()
+
+
+app = typer.Typer(name="drishti", no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
+
+
+@app.callback()
+def main() -> None:
+    """Drishti operator commands."""
+
+
+@app.command()
+def monitor(
+    refresh: Annotated[int, typer.Option(min=5, help="Seconds between snapshots.")] = 15,
+    source_id: Annotated[int | None, typer.Option(min=1, help="Filter crawl metrics and failures by source ID.")] = None,
+    once: Annotated[bool, typer.Option("--once", help="Print one snapshot and exit.")] = False,
+) -> None:
+    """Watch the crawler in a read-only terminal dashboard."""
+    loop_factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+    try:
+        asyncio.run(run_monitor(refresh, source_id, once), loop_factory=loop_factory)
+    except QUERY_ERRORS as error:
+        Console(stderr=True).print(database_error(error), markup=False)
+        raise typer.Exit(1) from None

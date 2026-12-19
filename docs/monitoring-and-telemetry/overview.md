@@ -8,6 +8,8 @@ Persists stage events and worker heartbeats and exposes them through backend-own
 
 Reviewed against `facd333` on 2026-11-02. “Active” means implementation exists, not that it is integrated into every caller or production-verified.
 
+The [standalone terminal monitor](terminal-monitor.md) reads these records directly from Drishti's PostgreSQL database.
+
 ## Daily throughput
 
 The [crawler report](../../crawler/worker/reporting.py) reports both daily counts for UTC calendar days.

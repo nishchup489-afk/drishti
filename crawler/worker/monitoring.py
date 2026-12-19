@@ -1,7 +1,9 @@
 """Read-only monitoring queries. Every stage count comes from worker checkpoints."""
 from datetime import datetime, time, timedelta, timezone
+from typing import Any
 
 from sqlalchemy import Boolean, Float, Integer, and_, case, cast, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models.crawl_attempt import CrawlAttempt as Attempt
 from db.models.crawl_monitor import CrawlEvent as Event, CrawlWorker as Worker
@@ -27,6 +29,35 @@ def document_summary(document, source):
                 canonical_url=document.canonical_url, document_type=document.document_type,
                 last_seen_at=_utc(document.last_seen_at), is_available=document.is_available,
                 unavailable_at=_utc(document.unavailable_at), unavailable_http_status=document.unavailable_http_status)
+
+
+async def completed_last_five_minutes(
+    session: AsyncSession, *, now: datetime, source_id: int | None = None,
+) -> int:
+    """Count attempts that finished in the latest five minutes."""
+    filters = [Target.source_id == source_id] if source_id else []
+    return (await session.execute(
+        select(func.count(Attempt.id))
+        .join(Target, Target.id == Attempt.crawl_target_id)
+        .where(Attempt.finished_at >= now - timedelta(minutes=5), *filters)
+    )).scalar_one()
+
+
+async def worker_statuses(session: AsyncSession, *, now: datetime) -> list[dict[str, Any]]:
+    """Return the latest worker heartbeats, with status as of the snapshot."""
+    workers = []
+    worker_rows = (await session.scalars(select(Worker).order_by(Worker.heartbeat_at.desc()).limit(50))).all()
+    for worker in worker_rows:
+        age = max(0, (now - worker.heartbeat_at).total_seconds())
+        online = worker.stopped_at is None and age <= 20
+        workers.append(dict(id=worker.id, hostname=worker.hostname, pid=worker.pid,
+            started_at=_utc(worker.started_at), heartbeat_at=_utc(worker.heartbeat_at),
+            status="stopped" if worker.stopped_at else "online" if online else "offline",
+            concurrency=worker.concurrency, batch_size=worker.batch_size,
+            uptime_seconds=max(0, ((worker.stopped_at or now) - worker.started_at).total_seconds()),
+            idle_seconds=0 if online and worker.active_targets else max(0, (now - worker.last_active_at).total_seconds()),
+            active_targets=worker.active_targets if online else []))
+    return workers
 
 
 async def build_monitor(session, *, days=7, source_id=None, status=None, category=None,
@@ -74,8 +105,7 @@ async def build_monitor(session, *, days=7, source_id=None, status=None, categor
         row = volumes.get(stamp)
         throughput.append(dict(at=_utc(stamp), attempts=int(row.attempts) if row else 0,
                                successful=int(row.successful) if row else 0))
-    completed = await session.scalar(select(func.count(Attempt.id)).join(Target, Target.id == Attempt.crawl_target_id)
-        .where(Attempt.finished_at >= now - timedelta(minutes=5), *([Target.source_id == source_id] if source_id else [])))
+    completed = await completed_last_five_minutes(session, now=now, source_id=source_id)
     summary["urls_per_second"] = round(completed / 300, 3)
     summary["completed_last_5m"] = completed
 
@@ -160,18 +190,7 @@ async def build_monitor(session, *, days=7, source_id=None, status=None, categor
     sources = [{**dict(row), "documents": source_docs.get(row["id"], 0),
                 "avg_fetch_ms": round(row["avg_fetch_ms"], 2) if row["avg_fetch_ms"] is not None else None,
                 "last_activity_at": _utc(row["last_activity_at"])} for row in source_rows]
-    workers = []
-    worker_rows = (await session.scalars(select(Worker).order_by(Worker.heartbeat_at.desc()).limit(50))).all()
-    for worker in worker_rows:
-        age = max(0, (now - worker.heartbeat_at).total_seconds())
-        online = worker.stopped_at is None and age <= 20
-        workers.append(dict(id=worker.id, hostname=worker.hostname, pid=worker.pid,
-            started_at=_utc(worker.started_at), heartbeat_at=_utc(worker.heartbeat_at),
-            status="stopped" if worker.stopped_at else "online" if online else "offline",
-            concurrency=worker.concurrency, batch_size=worker.batch_size,
-            uptime_seconds=max(0, ((worker.stopped_at or now) - worker.started_at).total_seconds()),
-            idle_seconds=0 if online and worker.active_targets else max(0, (now - worker.last_active_at).total_seconds()),
-            active_targets=worker.active_targets if online else []))
+    workers = await worker_statuses(session, now=now)
     return dict(version=1, generated_at=_utc(now), window_start=_utc(since), summary=summary,
                 throughput=throughput, sources=sources, workers=workers,
                 active_workers=sum(w["status"] == "online" for w in workers),
@@ -206,7 +225,7 @@ async def inspect_document(session, document_id):
             "raw_html_available": False}
 
 
-async def inspect_attempt(session, attempt_id):
+async def inspect_attempt(session: AsyncSession, attempt_id: int) -> dict[str, Any] | None:
     row = (await session.execute(select(Attempt, Target, Source)
         .join(Target, Target.id == Attempt.crawl_target_id).join(Source, Source.id == Target.source_id)
         .where(Attempt.id == attempt_id))).one_or_none()

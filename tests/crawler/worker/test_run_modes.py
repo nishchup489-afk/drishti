@@ -1,5 +1,7 @@
 """Run modes: flag > mode > default precedence, warnings, and the worker supervisor."""
+import asyncio
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -149,11 +151,28 @@ def test_child_gets_plain_flags_and_the_pool_by_environment():
     assert environment[runner.SUPERVISED_ENV] == "1"
 
 
+def test_worker_cli_exits_successfully_after_ctrl_c(monkeypatch):
+    cleaned_up = False
+
+    async def interrupt(config, *, min_interval_seconds):
+        nonlocal cleaned_up
+        try:
+            signal.raise_signal(signal.SIGINT)
+            await asyncio.sleep(0)
+        finally:
+            cleaned_up = True
+
+    monkeypatch.setenv(runner.SUPERVISED_ENV, "1")
+    monkeypatch.setattr(runner, "setup_logging", lambda _: None)
+    monkeypatch.setattr(runner, "main", interrupt)
+    assert runner.cli(["--forever"]) == 0
+    assert cleaned_up
+
+
 def test_balanced_supervisor_starts_two_children_once_and_they_exit(tmp_path):
     """No network: the database URL points at a closed local port.
 
-    The children share the console, where their output interleaves, so this
-    reads the log file (one write per record) in a scratch working directory.
+    Read each process's log in a scratch working directory.
     """
     python_path = os.environ.get("PYTHONPATH")
     environment = {
@@ -167,12 +186,15 @@ def test_balanced_supervisor_starts_two_children_once_and_they_exit(tmp_path):
         [sys.executable, "-m", "crawler.worker.runner", "--balanced"],
         cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=120,
     )
-    output = (tmp_path / "logs" / "crawler.log").read_text(encoding="utf-8")
-    assert output.count("db_pool=5+5 workers=2 mode=balanced") == 1, output
-    assert output.count("db_pool=5+5 workers=1 mode=custom") == 2, output
-    assert output.count("SUPERVISOR started workers=2") == 1, output
-    assert "refusing to spawn" not in output, output
-    # Each child stops at source sync (database down) with exit 1; nothing hangs or respawns.
-    assert "Could not read Postgres max_connections" in output, output
-    assert "SUPERVISOR stopped exit_codes=[1, 1] exit=1" in output, output
+    logs = [path.read_text(encoding="utf-8") for path in (tmp_path / "logs").glob("crawler-*.log")]
+    assert len(logs) == 3, logs
+    supervisor, = [log for log in logs if "mode=balanced" in log]
+    assert "db_pool=5+5 workers=2 mode=balanced" in supervisor
+    assert "SUPERVISOR started workers=2" in supervisor
+    assert "Could not read Postgres max_connections" in supervisor
+    assert "SUPERVISOR stopped exit_codes=[1, 1] exit=1" in supervisor
+    for log in logs:
+        if log != supervisor:
+            assert "db_pool=5+5 workers=1 mode=custom" in log
+            assert "SOURCE SYNC failed; worker startup aborted" in log
     assert result.returncode == 1

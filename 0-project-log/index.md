@@ -21,6 +21,7 @@ to refresh this index as Markdown pages change.
 - [Groundwork 0.5 — Crawl priority](groundwork-0.5-crawl-priority.md)
 - [Groundwork 0.6 — Write path](groundwork-0.6-write-path.md)
 - [Groundwork 0.1 — Release closeout](groundwork-release.md)
+- [Standalone crawl monitor — first run](standalone-crawl-monitor.md)
 
 ## Documentation
 
@@ -38,6 +39,7 @@ to refresh this index as Markdown pages change.
 - [Bounded fetcher](../docs/fetcher/overview.md)
 - [Batch adjacent CPU checkpoints and write full attempt summaries at completion](../docs/monitoring-and-telemetry/ADR-0055-batched-cpu-checkpoints-and-terminal-attempt-summaries.md)
 - [Crawler telemetry](../docs/monitoring-and-telemetry/overview.md)
+- [Drishti terminal monitor](../docs/monitoring-and-telemetry/terminal-monitor.md)
 - [Parse HTML, sitemap, feed and JSON resources into explicit shared contracts](../docs/parser/ADR-0018-bounded-format-adapters.md)
 - [Later or bot-specific robots metadata restrictions were ignored](../docs/parser/INC-0012-robots-metadata-union.md)
 - [HTML and structured resource parsing](../docs/parser/overview.md)
@@ -63,8 +65,11 @@ to refresh this index as Markdown pages change.
 - [URL safety and pinned transport](../docs/url-safety/overview.md)
 - [Keep network I/O outside replayable lease-checked database transactions](../docs/worker-runtime/ADR-0020-worker-transactions-and-recovery.md)
 - [Two transactions per page: batched writes and success events written at finalize](../docs/worker-runtime/ADR-0056-two-transactions-per-page.md)
+- [Per-process crawler logs and clean Ctrl+C shutdown](../docs/worker-runtime/ADR-0057-per-process-crawler-logs.md)
 - [Worker recovery from a real database restart, and crawler and indexer writers racing](../docs/worker-runtime/EXP-0011-database-outage-and-concurrent-writers.md)
 - [Multi-worker stress test deadlocked crawl finalization and left attempts unfinished](../docs/worker-runtime/INC-0002-deadlocks-in-crawl-finalization.md)
 - [Expired jobs left unfinished attempts and bypassed failure backoff](../docs/worker-runtime/INC-0011-abandoned-attempt-accounting.md)
 - [Indexer worker exited for good when the database restarted](../docs/worker-runtime/INC-0035-indexer-worker-exited-on-database-outage.md)
+- [Windows crawler processes collided during log rotation](../docs/worker-runtime/INC-0039-windows-crawler-log-rotation.md)
+- [Crawler console failed to render a malformed sitemap traceback](../docs/worker-runtime/INC-0040-malformed-sitemap-traceback-rendering.md)
 - [Worker lifecycle and recovery](../docs/worker-runtime/overview.md)
