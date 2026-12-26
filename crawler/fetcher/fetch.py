@@ -36,6 +36,8 @@ class HTTPXHopFetcher:
         max_body_bytes: int,
         timeout_seconds: float,
         user_agent: str,
+        if_none_match: str | None = None,
+        if_modified_since: str | None = None,
     ) -> OneHopResponse:
         if type(max_body_bytes) is not int or max_body_bytes <= 0:
             raise ValueError("max_body_bytes must be a positive integer")
@@ -69,6 +71,12 @@ class HTTPXHopFetcher:
             # Reject servers that ignore the request and send compressed bytes.
             "Accept-Encoding": "identity",
         }
+
+        if if_none_match is not None:
+            headers["If-None-Match"] = if_none_match
+
+        if if_modified_since is not None:
+            headers["If-Modified-Since"] = if_modified_since
 
         try:
             async with asyncio.timeout(float(timeout_seconds)):

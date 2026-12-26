@@ -2,7 +2,7 @@
 
 December 7, 2026
 
-The fetch, parse and write stages now pass versioned, immutable records instead of mutable dataclasses and dicts. All four live in one module, [`crawler/records.py`](../crawler/records.py), and every record carries `schema_version`.
+The fetch, parse and write stages now pass versioned, immutable records instead of mutable dataclasses and dicts. All four live in one module, [`crawler/records.py`](../../crawler/records.py), and every record carries `schema_version`.
 
 ## The records
 
@@ -22,7 +22,7 @@ The fetch, parse and write stages now pass versioned, immutable records instead 
 
 ## Behaviour that changed
 
-Bad parser output is now rejected when the record is built, not later in processing. A non-string `body` or code block raises `ValidationError` from the parser, so the processor's `PROCESSING_ERROR` path no longer sees it. Four tests that asserted the old dataclass behaviour were updated, along with their entries in [`tests/test_case.md`](../tests/test_case.md):
+Bad parser output is now rejected when the record is built, not later in processing. A non-string `body` or code block raises `ValidationError` from the parser, so the processor's `PROCESSING_ERROR` path no longer sees it. Four tests that asserted the old dataclass behaviour were updated, along with their entries in [`tests/test_case.md`](../../tests/test_case.md):
 
 - `test_complete_html_pipeline`: metadata lists now come back as tuples.
 - `test_does_not_mutate_source_metadata`: compares `source.metadata_dict()`.
@@ -31,6 +31,6 @@ Bad parser output is now rejected when the record is built, not later in process
 
 ## Tests
 
-[`tests/crawler/test_records.py`](../tests/crawler/test_records.py) checks that each record round-trips through JSON (a binary body as base64), freezes headers and nested metadata, re-validates copies and rejects unsupported schema versions. `test_unchanged_recrawl_counts_fetch_but_no_document_write` in the Postgres pipeline tests checks that a first write records a `created` change and an unchanged recrawl records none.
+[`tests/crawler/test_records.py`](../../tests/crawler/test_records.py) checks that each record round-trips through JSON (a binary body as base64), freezes headers and nested metadata, re-validates copies and rejects unsupported schema versions. `test_unchanged_recrawl_counts_fetch_but_no_document_write` in the Postgres pipeline tests checks that a first write records a `created` change and an unchanged recrawl records none.
 
 Full suite, with `TEST_DATABASE_URL` set: **771 passed, 37 subtests passed, 0 skipped**. The separately run `test_database_writer.py` passed 9 of 9.

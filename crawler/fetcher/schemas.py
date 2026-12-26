@@ -31,6 +31,8 @@ class OneHopFetcher(Protocol):
         max_body_bytes: int,
         timeout_seconds: float,
         user_agent: str,
+        if_none_match: str | None = None,
+        if_modified_since: str | None = None,
     ) -> OneHopResponse: ...
 
 """

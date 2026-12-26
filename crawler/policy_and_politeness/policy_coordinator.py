@@ -132,7 +132,13 @@ class PolicyCoordinator:
         return await resolve_safe_destination(host)
 
     async def _request_once(
-        self, url: str, approved_ips: Sequence[str], *, max_bytes: int
+        self,
+        url: str,
+        approved_ips: Sequence[str],
+        *,
+        max_bytes: int,
+        if_none_match: str | None = None,
+        if_modified_since: str | None = None,
     ) -> OneHopResponse:
         """Reserve a polite slot around exactly one injected network request."""
         async with self.politeness.polite_slot(url):
@@ -142,6 +148,8 @@ class PolicyCoordinator:
                 max_body_bytes=max_bytes,
                 timeout_seconds=self.timeout_seconds,
                 user_agent=self.user_agent,
+                if_none_match=if_none_match,
+                if_modified_since=if_modified_since,
             )
             # Defense in depth; the fetcher MUST enforce this *while streaming*.
             if len(response.body) > max_bytes:
@@ -193,8 +201,17 @@ class PolicyCoordinator:
         ) as exc:
             raise RobotsFetchError("Safe robots.txt retrieval failed") from exc
 
-    async def fetch(self, session: AsyncSession, url: str) -> FetchRecord:
+    async def fetch(
+        self,
+        session: AsyncSession,
+        url: str,
+        *,
+        if_none_match: str | None = None,
+        if_modified_since: str | None = None,
+    ) -> FetchRecord:
         """Run policies for one frontier URL, following only checked redirects.
+
+        The validators belong to url, so only the first hop sends them.
 
         ALLOW means a response was retrieved, not necessarily HTTP 200.
         DENY is a security/policy rejection. DEFER is a temporary condition.
@@ -272,7 +289,12 @@ class PolicyCoordinator:
                 )
 
             try:
-                response = await self._request_once(current, ips, max_bytes=self.max_body_bytes)
+                first_hop = len(history) == 1
+                response = await self._request_once(
+                    current, ips, max_bytes=self.max_body_bytes,
+                    if_none_match=if_none_match if first_hop else None,
+                    if_modified_since=if_modified_since if first_hop else None,
+                )
             except (ResponseTooLargeError, FetcherSecurityError, UnsafeDestinationError, httpx.InvalidURL) as exc:
                 return result(RobotsDecision.DENY, str(exc))
             except (httpx.HTTPError, OSError, TimeoutError) as exc:

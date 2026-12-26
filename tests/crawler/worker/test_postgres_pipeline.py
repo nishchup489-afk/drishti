@@ -67,6 +67,8 @@ def test_http_429_retry_after_persists_and_delays_reclaim(monkeypatch):
             max_body_bytes,
             timeout_seconds,
             user_agent,
+            if_none_match=None,
+            if_modified_since=None,
         ):
             self.calls.append(url)
 
@@ -313,7 +315,7 @@ def test_structured_resources_commit_documents_targets_and_attempts(monkeypatch,
         "rss": b'<rss xmlns:atom="http://www.w3.org/2005/Atom"><channel><atom:link rel="next" href="https://example.com/endpoint?page=2"/><item><link>https://example.com/docs/imported</link><title>Python guide</title><description>Useful Python programming documentation.</description></item></channel></rss>',
         "api": json.dumps({"items": [{"url": "https://example.com/docs/imported", "title": "Python guide", "body": "Useful Python programming documentation."}], "next": "https://example.com/endpoint?page=2"}).encode(),
     }
-    async def fetch(self, session, url):
+    async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         return FetchResult(RobotsDecision.ALLOW, "Fetched", url, url, status_code=200,
             headers={"content-type": "application/json" if kind == "api" else "application/xml"}, body=bodies[kind])
     monkeypatch.setattr(PolicyCoordinator, "fetch", fetch)
@@ -350,7 +352,7 @@ def test_structured_resources_commit_documents_targets_and_attempts(monkeypatch,
 
 def install_fetch(monkeypatch, statuses=None):
     statuses = iter(statuses) if statuses else None
-    async def fetch(self, session, url):
+    async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         status = next(statuses) if statuses else 200
         html = f'<html><head><title>Python {url}</title></head><body><main>Useful Python documentation with code examples.</main><a href="/linked/a">A</a><a href="/linked/b">B</a><a href="/linked/c">C</a><a href="/linked/d">D</a></body></html>'
         return FetchResult(RobotsDecision.ALLOW, f'Fetched HTTP {status}', url, url,
@@ -511,7 +513,7 @@ def test_sitemap_past_link_limit_queues_every_url_and_rerun_adds_nothing(monkeyp
     entries = b"".join(b"<url><loc>https://example.com/docs/p%d</loc></url>" % i for i in range(total))
     body = b"<urlset>" + entries + b"</urlset>"
 
-    async def fetch(self, session, url):
+    async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         return FetchResult(RobotsDecision.ALLOW, 'Fetched', url, url, status_code=200,
             headers={'content-type': 'application/xml'}, body=body)
     monkeypatch.setattr(PolicyCoordinator, 'fetch', fetch)
@@ -617,7 +619,7 @@ def test_nested_sitemap_children_are_scoped_and_idempotent(monkeypatch):
         ),
     }
 
-    async def fetch(self, session, url):
+    async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         assert url in documents, f"Unexpected sitemap fetch: {url}"
         return FetchResult(
             RobotsDecision.ALLOW, "Fetched", url, url,
@@ -705,7 +707,7 @@ def test_nested_sitemap_depth_limit_rejects_grandchild(monkeypatch):
         child: _sitemap_index_xml(grandchild),
     }
 
-    async def fetch(self, session, url):
+    async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         assert url in responses, f"Unexpected fetch beyond sitemap depth limit: {url}"
         return FetchResult(
             RobotsDecision.ALLOW, "Fetched", url, url,
@@ -765,7 +767,7 @@ def test_sitemap_overflow_replay_after_partial_commit(monkeypatch):
         *(f"https://example.com/docs/p{i}" for i in range(total))
     )
 
-    async def fetch(self, session, url):
+    async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         assert url == root
         return FetchResult(
             RobotsDecision.ALLOW, "Fetched", url, url,
@@ -869,7 +871,7 @@ def _page(url=ARTICLE):
 
 def serve(monkeypatch, responses):
     """responses maps a URL to (status, content type, body) or adds headers as a fourth item."""
-    async def fetch(self, session, url):
+    async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         status, content_type, body, *rest = responses[url]
         return FetchResult(RobotsDecision.ALLOW, f'Fetched HTTP {status}', url, url, status_code=status,
             headers={'content-type': content_type, **(rest[0] if rest else {})}, body=body)
@@ -909,6 +911,186 @@ def test_unchanged_recrawl_counts_fetch_but_no_document_write(monkeypatch):
                     assert change["schema_version"] == 1
                 else:
                     assert change is None
+
+    asyncio.run(run())
+
+
+ETAG = '"v1"'
+MODIFIED = "Wed, 21 Oct 2015 07:28:00 GMT"
+MODIFIED_AT = datetime(2015, 10, 21, 7, 28, tzinfo=timezone.utc)
+HTML = {"content-type": "text/html"}
+
+
+async def _recrawl(monkeypatch, factory, source_id, url, responses):
+    """Crawl url once per scripted response through the real policy coordinator.
+
+    Return one (validators sent on each hop, job result, attempt, target) per crawl.
+    """
+    async def resolve_dns(hostname):
+        return ["93.184.215.14"]
+
+    async def allow_robots(session, url, fetcher, *, user_agent):
+        return RobotsPolicyResult(RobotsDecision.ALLOW, "Allowed by test policy", "https://example.com")
+
+    monkeypatch.setattr(policy_module, "resolve_safe_destination", resolve_dns)
+    monkeypatch.setattr(policy_module, "evaluate_robots_policy", allow_robots)
+    sent = []
+
+    class ScriptedFetcher:
+        async def fetch_once(self, *, if_none_match=None, if_modified_since=None, **_):
+            sent.append((if_none_match, if_modified_since))
+            return next(script)
+
+    await add_targets(factory, source_id, (url, "page"))
+    crawls = []
+    for hops in responses:
+        script = iter(hops if isinstance(hops, list) else [hops])
+        sent.clear()
+        target = await _claim_specific_url(factory, source_id, url)
+        result = await process_job(target, session_factory=factory, fetcher=ScriptedFetcher(),
+                                   politeness_manager=PolitenessManager(min_interval_seconds=0))
+        async with factory() as session:
+            crawls.append((list(sent), result, await session.get(CrawlAttempt, result.attempt_id),
+                           await session.get(CrawlTarget, target.id)))
+    return crawls
+
+
+@pytest.mark.parametrize(("validators", "conditions"), [
+    ({"etag": ETAG, "last-modified": MODIFIED}, (ETAG, MODIFIED)),
+    ({"etag": 'W/"weak"'}, ('W/"weak"', None)),
+    ({"last-modified": MODIFIED}, (None, MODIFIED)),
+], ids=["both", "weak-etag", "last-modified-only"])
+def test_304_revisit_skips_parsing_and_keeps_document(monkeypatch, validators, conditions):
+    from crawler.worker.reporting import build_report, format_text_report
+
+    async def run():
+        async with database() as (factory, source_id):
+            url = f"https://example.com/docs/{uuid4().hex}"
+            async with factory() as session:
+                before = (await build_report(session, days=1))["attempts"]
+            first, second = await _recrawl(monkeypatch, factory, source_id, url, [
+                OneHopResponse(200, {**HTML, **validators}, _page()), OneHopResponse(304, {}),
+            ])
+            async with factory() as session:
+                report = await build_report(session, days=1)
+                document = await session.scalar(select(Document).where(Document.canonical_url == url))
+
+            sent, result, attempt, target = first
+            assert sent == [(None, None)] and result.outcome == "success"
+            assert attempt.telemetry["revisit"] is False
+            first_fetched_at = target.last_fetched_at
+
+            sent, result, attempt, target = second
+            assert sent == [conditions]
+            assert (result.outcome, attempt.outcome, attempt.http_status) == ("not_modified", "not_modified", 304)
+            assert attempt.bytes_received == 0
+            assert attempt.telemetry["parsed"] is False and attempt.telemetry["revisit"] is True
+            assert target.last_fetched_at > first_fetched_at
+            assert (target.etag, target.last_modified_at) == (
+                validators.get("etag"), MODIFIED_AT if "last-modified" in validators else None)
+            assert document.is_available and "worked examples" in document.body
+
+            after = report["attempts"]
+            assert after["revisits_in_window"] == before["revisits_in_window"] + 1
+            assert after["revisits_not_modified"] == before["revisits_not_modified"] + 1
+            assert after["revisit_not_modified_percent"] == round(
+                100 * after["revisits_not_modified"] / after["revisits_in_window"], 2)
+            assert f"HTTP 304: {after['revisits_not_modified']} (" in format_text_report(report)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("validators", "conditions"), [
+    ({}, (None, None)),
+    ({"etag": ETAG}, (ETAG, None)),
+], ids=["missing-validators", "server-ignores-headers"])
+def test_identical_200_falls_back_to_content_hash(monkeypatch, validators, conditions):
+    async def run():
+        async with database() as (factory, source_id):
+            url = f"https://example.com/docs/{uuid4().hex}"
+            page = OneHopResponse(200, {**HTML, **validators}, _page())
+            _, (sent, result, attempt, _) = await _recrawl(monkeypatch, factory, source_id, url, [page, page])
+            assert sent == [conditions]
+            assert result.outcome == "success" and attempt.bytes_received == len(page.body)
+            assert attempt.telemetry["documents"][0]["decision"] == "unchanged"
+            assert attempt.telemetry["documents_stored"] == 0
+
+    asyncio.run(run())
+
+
+def test_changed_etag_updates_document_and_validators(monkeypatch):
+    async def run():
+        async with database() as (factory, source_id):
+            url = f"https://example.com/docs/{uuid4().hex}"
+            crawls = await _recrawl(monkeypatch, factory, source_id, url, [
+                OneHopResponse(200, {**HTML, "etag": ETAG, "last-modified": MODIFIED}, _page()),
+                # The new version has no date, so the old one must not survive.
+                OneHopResponse(200, {**HTML, "etag": '"v2"'}, _page().replace(b"generators", b"iterators")),
+                OneHopResponse(304, {"etag": '"v3"'}),
+                OneHopResponse(304, {}),
+            ])
+            assert [sent for sent, *_ in crawls] == [
+                [(None, None)], [(ETAG, MODIFIED)], [('"v2"', None)], [('"v3"', None)]]
+            assert crawls[1][2].telemetry["documents"][0]["decision"] == "updated"
+            assert crawls[3][3].etag == '"v3"'
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("headers", [
+    {"etag": '"caf\u00e9"', "last-modified": "not a date"},
+    {"etag": "", "last-modified": "Wed, 99 Oct 2015 07:28:00 GMT"},
+], ids=["non-ascii-etag", "empty-etag"])
+def test_unusable_validators_are_not_stored(monkeypatch, headers):
+    async def run():
+        async with database() as (factory, source_id):
+            url = f"https://example.com/docs/{uuid4().hex}"
+            page = OneHopResponse(200, {**HTML, **headers}, _page())
+            (*_, target), (sent, *_) = await _recrawl(monkeypatch, factory, source_id, url, [page, page])
+            assert (target.etag, target.last_modified_at) == (None, None)
+            assert sent == [(None, None)]
+
+    asyncio.run(run())
+
+
+def test_last_modified_without_a_zone_is_utc(monkeypatch):
+    async def run():
+        async with database() as (factory, source_id):
+            url = f"https://example.com/docs/{uuid4().hex}"
+            page = OneHopResponse(200, {**HTML, "last-modified": "Wed, 21 Oct 2015 07:28:00 -0000"}, _page())
+            (*_, target), = await _recrawl(monkeypatch, factory, source_id, url, [page])
+            assert target.last_modified_at == MODIFIED_AT
+
+    asyncio.run(run())
+
+
+def test_validators_from_a_redirect_target_are_not_stored(monkeypatch):
+    async def run():
+        async with database() as (factory, source_id):
+            url = f"https://example.com/docs/{uuid4().hex}"
+            page = OneHopResponse(200, {**HTML, "etag": ETAG}, _page())
+            moved = [OneHopResponse(302, {"location": "/docs/moved"}), page]
+            crawls = await _recrawl(monkeypatch, factory, source_id, url, [page, moved, moved])
+            assert [sent for sent, *_ in crawls] == [
+                [(None, None)], [(ETAG, None), (None, None)], [(None, None), (None, None)]]
+            assert crawls[1][3].etag is None
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("missing", [404, 410])
+def test_page_that_returns_unchanged_after_going_missing_is_available_again(monkeypatch, missing):
+    async def run():
+        async with database() as (factory, source_id):
+            url = f"https://example.com/docs/{uuid4().hex}"
+            page = OneHopResponse(200, {**HTML, "etag": ETAG}, _page())
+            *_, (sent, _, _, _) = await _recrawl(
+                monkeypatch, factory, source_id, url, [page, OneHopResponse(missing, {"etag": ETAG}), page])
+            # With the old ETag this request would get a 304 and the page would stay unavailable.
+            assert sent == [(None, None)]
+            async with factory() as session:
+                document = await session.scalar(select(Document).where(Document.canonical_url == url))
+            assert document.is_available
 
     asyncio.run(run())
 

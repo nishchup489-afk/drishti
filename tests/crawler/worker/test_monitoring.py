@@ -47,7 +47,11 @@ class Session:
 def test_real_parser_pipeline_checkpoints(monkeypatch, scenario):
     async def run():
         now = datetime.now(timezone.utc)
-        target = SimpleNamespace(id=1, source_id=1, fetch_url="https://example.com/docs", state="leased", lease_until=now + timedelta(minutes=5), kind="page", depth=0)
+        target = SimpleNamespace(
+            id=1, source_id=1, fetch_url="https://example.com/docs", state="leased",
+            lease_until=now + timedelta(minutes=5), kind="page", depth=0,
+            etag=None, last_modified_at=None, last_fetched_at=None,
+        )
         # The claim check: the locked target and the clock in one row.
         session = Session([SimpleNamespace(one_or_none=lambda: (target, now))])
         factory = lambda: session
@@ -125,7 +129,8 @@ def test_atomic_storage_events_and_dedup(monkeypatch, decision):
     async def run():
         now = datetime.now(timezone.utc)
         lease = now + timedelta(minutes=5)
-        target = SimpleNamespace(source_id=1, state="leased", lease_until=now - timedelta(seconds=1) if decision == "stale" else lease)
+        target = SimpleNamespace(source_id=1, state="leased", lease_until=now - timedelta(seconds=1) if decision == "stale" else lease,
+                                 etag=None, last_modified_at=None)
         document = process_document(ParsedDocument(url="https://example.com/docs", title="Python", body="A useful Python documentation page with sample code."))
         previous = SimpleNamespace(content_hash=document.content_hash if decision == "unchanged" else "older") if decision in {"unchanged", "updated"} else None
         head = SimpleNamespace(one_or_none=lambda: (target, now, True))

@@ -17,7 +17,8 @@ from crawler.processing.processing import process_document
 def test_missing_pages_are_marked_unavailable_without_index_deletion(monkeypatch, status):
     now = datetime.now(timezone.utc)
     lease = now + timedelta(minutes=5)
-    target = SimpleNamespace(source_id=1, state='leased', lease_until=lease, normalized_url='https://example.com/gone')
+    target = SimpleNamespace(source_id=1, state='leased', lease_until=lease, normalized_url='https://example.com/gone',
+                             etag=None, last_modified_at=None)
     class Session:
         def __init__(self): self.statements = []
         async def __aenter__(self): return self

@@ -14,13 +14,15 @@ to refresh this index as Markdown pages change.
 
 ## Project log
 
-- [Groundwork 0.1 — Repo independence](groundwork-0.1-repo-independence.md)
-- [Groundwork 0.2 — CI](groundwork-0.2-ci.md)
-- [Groundwork 0.3 — Baseline harness](groundwork-0.3-baseline-harness.md)
-- [Groundwork 0.4 — Record types](groundwork-0.4-record-types.md)
-- [Groundwork 0.5 — Crawl priority](groundwork-0.5-crawl-priority.md)
-- [Groundwork 0.6 — Write path](groundwork-0.6-write-path.md)
-- [Groundwork 0.1 — Release closeout](groundwork-release.md)
+- [Groundwork 0.1 — Repo independence](groundwork/groundwork-0.1-repo-independence.md)
+- [Groundwork 0.2 — CI](groundwork/groundwork-0.2-ci.md)
+- [Groundwork 0.3 — Baseline harness](groundwork/groundwork-0.3-baseline-harness.md)
+- [Groundwork 0.4 — Record types](groundwork/groundwork-0.4-record-types.md)
+- [Groundwork 0.5 — Crawl priority](groundwork/groundwork-0.5-crawl-priority.md)
+- [Groundwork 0.6 — Write path](groundwork/groundwork-0.6-write-path.md)
+- [Groundwork 0.1 — Release closeout](groundwork/groundwork-release.md)
+- [History 1.1 — HTTP validators and content fingerprints](M1/1.1/etag-and-last-modified.md)
+- [Execution plan: unchanged pages cost no download on a revisit](M1/1.1/execplan-conditional-get.md)
 - [Standalone crawl monitor — first run](standalone-crawl-monitor.md)
 
 ## Documentation
@@ -35,6 +37,7 @@ to refresh this index as Markdown pages change.
 - [Thin pages and competing sources replaced richer content and ownership](../docs/document-writer/INC-0037-thin-pages-and-competing-sources-replaced-content.md)
 - [Document persistence and availability](../docs/document-writer/overview.md)
 - [Stream bounded responses through a policy-approved single-hop transport](../docs/fetcher/ADR-0016-bounded-hop-fetching.md)
+- [Store HTTP validators on the crawl target and revalidate only its own URL](../docs/fetcher/ADR-0058-conditional-get-validators-on-the-target.md)
 - [Transport exceptions and shadowed policy errors broke classification](../docs/fetcher/INC-0010-transport-error-identity.md)
 - [Bounded fetcher](../docs/fetcher/overview.md)
 - [Batch adjacent CPU checkpoints and write full attempt summaries at completion](../docs/monitoring-and-telemetry/ADR-0055-batched-cpu-checkpoints-and-terminal-attempt-summaries.md)

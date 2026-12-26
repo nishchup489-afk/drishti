@@ -6,7 +6,7 @@ Item 0.3 needs a 1.0 baseline that every later phase can compare against. The sc
 
 ## What was added
 
-[`tests/benchmarks/rerun_baseline.py`](../tests/benchmarks/rerun_baseline.py) runs [`fake_web_load.py`](../tests/benchmarks/fake_web_load.py) with one fixed configuration and reduces its output to the checklist's numbers. The configuration is the balanced run mode with 2 workers, concurrency 40, batch size 20, a 2-second per-host gap, 500 ms fake latency and 1-second polling, over 400 hosts × 125 pages for 40 seconds. `--seconds`, `--hosts` and `--pages-per-host` can be changed for a smoke run. `--output` also writes the report to a file.
+[`tests/benchmarks/rerun_baseline.py`](../../tests/benchmarks/rerun_baseline.py) runs [`fake_web_load.py`](../../tests/benchmarks/fake_web_load.py) with one fixed configuration and reduces its output to the checklist's numbers. The configuration is the balanced run mode with 2 workers, concurrency 40, batch size 20, a 2-second per-host gap, 500 ms fake latency and 1-second polling, over 400 hosts × 125 pages for 40 seconds. `--seconds`, `--hosts` and `--pages-per-host` can be changed for a smoke run. `--output` also writes the report to a file.
 
 | Report field | Source |
 | --- | --- |

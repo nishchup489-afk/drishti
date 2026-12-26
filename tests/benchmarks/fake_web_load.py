@@ -10,6 +10,10 @@ Usage (from the repository root; no PYTHONPATH needed):
     python tests/benchmarks/fake_web_load.py --workers 4 --concurrency 20 \
         --hosts 20 --pages 300 --gap 0.5 --latency-ms 80 --seconds 30
     python tests/benchmarks/fake_web_load.py --balanced --hosts 400 --pages 125 --latency-ms 500 --seconds 40
+    python tests/benchmarks/fake_web_load.py --recrawl --hosts 40 --pages 10 --concurrency 20 --seconds 20
+
+--recrawl makes every page due again after the first pass and crawls the same
+unchanged web once more. The report then compares the body bytes of the passes.
 
 The database must be migrated, disposable, and have "test" in its name. Only
 rows of sources named fakeweb-* are created and removed.
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import random
@@ -56,7 +61,8 @@ class FakeFetcher:
         self.throttle_every = throttle_every
         self.count = 0
 
-    async def fetch_once(self, *, url, approved_ips, max_body_bytes, timeout_seconds, user_agent):
+    async def fetch_once(self, *, url, approved_ips, max_body_bytes, timeout_seconds, user_agent,
+                         if_none_match=None, if_modified_since=None):
         from crawler.fetcher.schemas import OneHopResponse
 
         started = time.time()
@@ -68,9 +74,13 @@ class FakeFetcher:
         elif path == "/robots.txt":
             response = OneHopResponse(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /\n")
         else:
-            response = OneHopResponse(200, {"content-type": "text/html"}, page_html(url))
+            body = page_html(url)
+            etag = f'"{hashlib.sha256(body).hexdigest()}"'
+            response = (OneHopResponse(304, {"etag": etag}) if if_none_match == etag
+                        else OneHopResponse(200, {"content-type": "text/html", "etag": etag}, body))
         self.log.write(json.dumps({"host": urlsplit(url).hostname, "start": started, "end": time.time(),
-                                   "status": response.status_code}) + "\n")
+                                   "status": response.status_code, "bytes": len(response.body),
+                                   "page": path != "/robots.txt"}) + "\n")
         return response
 
 
@@ -111,6 +121,20 @@ async def seed(args) -> None:
                 CrawlTargetCreate(source_id=source.id, fetch_url=url, normalized_url=url)
                 for url in urls
             ], max_pages=args.pages * 2)
+    await engine.dispose()
+
+
+async def make_pages_due() -> None:
+    from sqlalchemy import func, select, update
+    from db.core.session import SessionFactory, engine
+    from db.models.crawler_frontier import CrawlTarget
+    from db.models.source import Source
+
+    async with SessionFactory() as session, session.begin():
+        await session.execute(update(CrawlTarget).where(
+            CrawlTarget.state == "queued",
+            CrawlTarget.source_id.in_(select(Source.id).where(Source.slug.like("fakeweb-%"))),
+        ).values(next_fetch_at=func.now()))
     await engine.dispose()
 
 
@@ -209,6 +233,9 @@ def summarize(log_path: str, args, seconds: float) -> dict:
         "ideal_requests_per_second": round(args.hosts / args.gap, 2),
         "gap_violations": gap_violations, "overlapping_requests": overlaps,
         "comparison_tolerance_seconds": tolerance,
+        "page_responses": sum(row["page"] for row in rows),
+        "not_modified_304": sum(row["status"] == 304 for row in rows),
+        "page_body_bytes": sum(row["bytes"] for row in rows if row["page"]),
         "throttled_429": sum(row["status"] == 429 for row in rows),
         "median_requests_per_host": statistics.median(len(v) for v in by_host.values()) if by_host else 0,
     }
@@ -289,6 +316,8 @@ def main() -> int:
     parser.add_argument("--latency-ms", type=float, default=80)
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--throttle-every", type=int, default=0)
+    parser.add_argument("--recrawl", action="store_true",
+                        help="Crawl the unchanged pages a second time and compare the bytes")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--log", default="")
     args = parser.parse_args()
@@ -314,41 +343,51 @@ def main() -> int:
         logging.disable(logging.INFO)
         return run(worker(args))
 
-    run(seed(args))
-    before = run(database_snapshot())
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
-        log = os.path.join(folder, "requests.jsonl")
-        forward = [str(item) for pair in (
-            ("--concurrency", args.concurrency), ("--batch-size", args.batch_size),
-            ("--poll-seconds", args.poll_seconds), ("--gap", args.gap), ("--latency-ms", args.latency_ms),
-            ("--seconds", args.seconds), ("--throttle-every", args.throttle_every), ("--log", log),
-        ) for item in pair]
-        started = time.time()
-        # The pool travels by environment: each worker builds its engine at import.
-        environment = {**os.environ, "DB_POOL_SIZE": str(run_config["db_pool_size"]),
-                       "DB_MAX_OVERFLOW": str(run_config["db_max_overflow"])}
-        processes = [subprocess.Popen([sys.executable, __file__, "--worker", *forward],
-                                      stdout=subprocess.DEVNULL, env=environment) for _ in range(args.workers)]
-        for process in processes:
-            try:
-                process.wait(timeout=args.seconds + 60)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-        time.sleep(0.2)
-        report = summarize(log, args, time.time() - started)
-        after = run(database_snapshot())
-        worker_stats = [
-            json.loads(path.read_text(encoding="utf-8"))
-            for path in sorted(Path(folder).glob("worker-*.json"))
-        ]
+    def crawl() -> dict:
+        before = run(database_snapshot())
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            log = os.path.join(folder, "requests.jsonl")
+            forward = [str(item) for pair in (
+                ("--concurrency", args.concurrency), ("--batch-size", args.batch_size),
+                ("--poll-seconds", args.poll_seconds), ("--gap", args.gap), ("--latency-ms", args.latency_ms),
+                ("--seconds", args.seconds), ("--throttle-every", args.throttle_every), ("--log", log),
+            ) for item in pair]
+            started = time.time()
+            # The pool travels by environment: each worker builds its engine at import.
+            environment = {**os.environ, "DB_POOL_SIZE": str(run_config["db_pool_size"]),
+                           "DB_MAX_OVERFLOW": str(run_config["db_max_overflow"])}
+            processes = [subprocess.Popen([sys.executable, __file__, "--worker", *forward],
+                                          stdout=subprocess.DEVNULL, env=environment) for _ in range(args.workers)]
+            for process in processes:
+                try:
+                    process.wait(timeout=args.seconds + 60)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            time.sleep(0.2)
+            report = summarize(log, args, time.time() - started)
+            after = run(database_snapshot())
+            worker_stats = [
+                json.loads(path.read_text(encoding="utf-8"))
+                for path in sorted(Path(folder).glob("worker-*.json"))
+            ]
         report.update(run_config=run_config, worker_exit_codes=[process.returncode for process in processes],
                       worker_stats=worker_stats,
                       database_before=before, database_after=after,
                       committed_transactions=after['xact_commit'] - before['xact_commit'],
                       updated_tuples=after['tup_updated'] - before['tup_updated'])
-        print(json.dumps(report, indent=2))
-    return int(any(report['worker_exit_codes']) or report['gap_violations'] > 0 or report['overlapping_requests'] > 0)
+        return report
+
+    run(seed(args))
+    report = crawl()
+    passes = [report]
+    if args.recrawl:
+        run(make_pages_due())
+        report["recrawl"] = crawl()
+        passes.append(report["recrawl"])
+    print(json.dumps(report, indent=2))
+    return int(any(any(row['worker_exit_codes']) or row['gap_violations'] > 0 or row['overlapping_requests'] > 0
+                   for row in passes))
 
 
 if __name__ == "__main__":

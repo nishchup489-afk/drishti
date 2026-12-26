@@ -264,6 +264,21 @@ async def build_report(
     )
     successful = attempt_counts["success"] + attempt_counts["not_modified"]
 
+    # A revisit is a fetch of a target that an earlier fetch had completed.
+    # Only revisits the server answered can show whether it honours validators.
+    revisits, revisits_not_modified = (
+        await session.execute(
+            select(
+                func.count(CrawlAttempt.id),
+                func.count(CrawlAttempt.id).filter(CrawlAttempt.http_status == 304),
+            ).where(
+                CrawlAttempt.started_at >= since,
+                CrawlAttempt.http_status.is_not(None),
+                CrawlAttempt.telemetry["revisit"].as_boolean().is_(True),
+            )
+        )
+    ).one()
+
     last_activity = (
         await session.execute(
             select(
@@ -441,6 +456,9 @@ async def build_report(
             "finished_in_window": finished,
             "by_outcome": attempt_counts,
             "success_rate_percent": _percentage(successful, finished),
+            "revisits_in_window": int(revisits),
+            "revisits_not_modified": int(revisits_not_modified),
+            "revisit_not_modified_percent": _percentage(int(revisits_not_modified), int(revisits)),
             "last_attempt_at": _utc(last_activity[0]),
             "last_success_at": _utc(last_activity[1]),
         },
@@ -461,6 +479,7 @@ def format_text_report(report: dict[str, Any]) -> str:
     by_state = frontier["by_state"]
     by_outcome = attempts["by_outcome"]
     pct = attempts["success_rate_percent"]
+    revisit_pct = attempts["revisit_not_modified_percent"]
 
     lines = [
         "=" * 72,
@@ -493,6 +512,8 @@ def format_text_report(report: dict[str, Any]) -> str:
         f"  Failed: {by_outcome['failed']} | Blocked: {by_outcome['blocked']}",
         f"  Unfinished: {by_outcome['unfinished']}",
         f"  Finished success rate: {str(pct) + '%' if pct is not None else 'N/A'}",
+        f"  Revisits answered: {attempts['revisits_in_window']} | HTTP 304: {attempts['revisits_not_modified']}"
+        f" ({str(revisit_pct) + '%' if revisit_pct is not None else 'N/A'})",
         f"  Last attempt: {attempts['last_attempt_at'] or 'N/A'}",
         f"  Last success: {attempts['last_success_at'] or 'N/A'}",
         "",

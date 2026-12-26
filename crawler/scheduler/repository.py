@@ -125,9 +125,14 @@ async def complete_target(
     target_id: int,
     expected_lease_until: datetime,
     crawl_interval_seconds: int,
+    *,
+    validator_updates: tuple[str | None, datetime | None] | None = None,
 ) -> bool:
     """
     Complete a successfully crawled target.
+
+    validator_updates replaces the stored ETag and Last-Modified pair; None
+    leaves both columns as they are.
 
     - Verify the target still has its original active lease.
     - Change state from leased to queued.
@@ -172,6 +177,14 @@ async def complete_target(
         )
         .returning(CrawlTarget.id)
     )
+
+    if validator_updates is not None:
+        etag, last_modified = validator_updates
+
+        update_stmt = update_stmt.values(
+            etag=etag,
+            last_modified_at=last_modified,
+        )
 
     # Step 3: Execute and retrieve the completed target ID
     completed_id = await session.scalar(update_stmt)
