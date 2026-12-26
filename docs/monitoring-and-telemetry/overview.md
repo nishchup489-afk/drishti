@@ -19,6 +19,15 @@ The [crawler report](../../crawler/worker/reporting.py) reports both daily count
 
 The report uses `null` in JSON and `N/A` in text when a day has no recorded value for that metric.
 
+## Revisits that return 304
+
+The crawler report also shows how often conditional requests save a download. In JSON the fields are `attempts.revisits_in_window`, `revisits_not_modified` and `revisit_not_modified_percent`.
+
+- **Revisits answered** counts attempts that got an HTTP response for a target an earlier fetch had completed. The worker records this as `revisit` in the attempt telemetry before the request.
+- **HTTP 304** counts those that returned `304`. The percentage is this count over revisits answered.
+
+Attempts recorded before `revisit` existed are left out. See [ADR-0058](../fetcher/ADR-0058-conditional-get-validators-on-the-target.md).
+
 ## Code
 
 - [`crawler/src/crawler/worker/telemetry.py`](../../../crawler/src/crawler/worker/telemetry.py)

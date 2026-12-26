@@ -154,6 +154,26 @@ def test_200_html_returns_body_headers_and_expected_request(monkeypatch):
     assert configs == [{"url": URL, "ips": (IP,), "timeout": 1.0}]
 
 
+@pytest.mark.parametrize(("validators", "expected"), [
+    ({}, (None, None)),
+    ({"if_none_match": 'W/"v1"'}, ('W/"v1"', None)),
+    ({"if_modified_since": "Wed, 21 Oct 2015 07:28:00 GMT"}, (None, "Wed, 21 Oct 2015 07:28:00 GMT")),
+])
+def test_validators_become_conditional_headers(monkeypatch, validators, expected):
+    seen = []
+
+    def handler(request):
+        seen.append((request.headers.get("if-none-match"), request.headers.get("if-modified-since")))
+        return httpx.Response(304)
+
+    install_mock_client(monkeypatch, handler)
+    response = run(HTTPXHopFetcher().fetch_once(
+        url=URL, approved_ips=(IP,), max_body_bytes=128, timeout_seconds=1.0,
+        user_agent="DevelopersEyeBot", **validators))
+    assert (response.status_code, response.body) == (304, b"")
+    assert seen == [expected]
+
+
 @pytest.mark.parametrize("status", [201, 204, 301, 302, 303, 307, 308, 404, 410, 429, 503])
 def test_non_200_returns_headers_without_reading_body(monkeypatch, status):
     stream = RecordingStream([b"not needed"])

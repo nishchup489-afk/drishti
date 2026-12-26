@@ -109,14 +109,15 @@ The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 
 [Project log on HTTP validators and content fingerprints](0-project-log/M1/1.1/etag-and-last-modified.md)
 
-- [ ] Add `etag` and `last_modified` columns (on the crawl target or document; pick one and document why)
-- [ ] Save `ETag` and `Last-Modified` from every successful response
-- [ ] Send `If-None-Match` / `If-Modified-Since` on revisits (`crawler/fetcher/fetch.py`)
-- [ ] On 304: skip parse/process, update `last_fetched_at`, and record outcome `not_modified`
-- [ ] Handle servers that send a 200 with identical content (fall back to the content hash)
-- [ ] Handle weak ETags (`W/"..."`)
-- [ ] Metric: share of revisits that return 304
-- [ ] Tests: 304 path, missing validators, changed ETag, weak ETag, server ignoring the headers
+- [x] Add `etag` and `last_modified_at` columns on the crawl target ([ADR-0058](docs/fetcher/ADR-0058-conditional-get-validators-on-the-target.md))
+- [x] Save `ETag` and `Last-Modified` from every parsed `200` that was not redirected
+- [x] Send `If-None-Match` / `If-Modified-Since` on revisits (`crawler/fetcher/fetch.py`)
+- [x] On 304: skip parse/process, update `last_fetched_at`, and record outcome `not_modified`
+- [x] Handle servers that send a 200 with identical content (fall back to the content hash)
+- [x] Handle weak ETags (`W/"..."`)
+- [x] Metric: share of revisits that return 304, in the crawler report
+- [x] Tests: 304 path, missing validators, changed ETag, weak ETag, server ignoring the headers
+- [x] Synthetic recrawl of 400 unchanged pages: 400 returned 304, and body bytes fell from 1,124,680 on the Phase 0 code to 0
 - **Done when:** on a recrawl of unchanged pages, a measurable share returns 304, and bytes downloaded drop against the Phase 0 baseline.
 
 ### 1.2 Raw page storage (WARC)

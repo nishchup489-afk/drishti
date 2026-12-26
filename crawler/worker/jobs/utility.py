@@ -3,7 +3,8 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 from sqlalchemy import Integer, Text, and_, column, func, or_, select, update, values
 from sqlalchemy.orm import aliased
@@ -29,6 +30,19 @@ from crawler.worker.jobs.constants import _AGENT_SCOPE, _DIRECTIVE_SPLIT, _RETRY
 from crawler.writer.attempts import finish_attempt
 from crawler.writer.documents import is_structured_record, page_owned, store_documents
 from crawler.worker.telemetry import event
+
+
+def _parse_last_modified(value: str | None) -> datetime | None:
+    if not value:
+        return None
+
+    try:
+        parsed = parsedate_to_datetime(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
 
 
 def _header(headers: Mapping[str, str], name: str) -> str | None:
@@ -326,10 +340,44 @@ async def _store_processed_documents(session, processed, *, source_id, target_id
     return documents_saved, documents_stored, skipped
 
 
-async def _transition_target(session, *, action, target_id, expected_lease_until, interval_seconds, retry_after_seconds):
+def _next_validators(
+    http_status: int | None,
+    headers: Mapping[str, str],
+    *,
+    parsed: bool,
+    redirected: bool,
+    stored: tuple[str | None, datetime | None],
+) -> tuple[str | None, datetime | None] | None:
+    """Return the (ETag, Last-Modified) pair to store, or None to keep the stored one.
+
+    The pair must describe the URL we will request next and the content we last
+    stored, because a later 304 skips parsing.
+    """
+    # The documents become unavailable. A 304 could never bring them back.
+    if http_status in (404, 410):
+        return None, None
+
+    etag = _header(headers, "etag")
+    # HTTPX sends header text as ASCII only, so another ETag cannot be sent back.
+    if not etag or not etag.isascii():
+        etag = None
+    last_modified = _parse_last_modified(_header(headers, "last-modified"))
+
+    if http_status == 200 and parsed:
+        # After a redirect the headers describe the final URL, not this target's.
+        return (None, None) if redirected else (etag, last_modified)
+    if http_status == 304 and not redirected:
+        # A 304 may leave out validators that did not change.
+        return etag or stored[0], last_modified or stored[1]
+    return None
+
+
+async def _transition_target(session, *, action, target_id, expected_lease_until, interval_seconds,
+                             retry_after_seconds, validator_updates=None):
     if action == "complete":
         transitioned = await complete_target(
             session, target_id, expected_lease_until, interval_seconds,
+            validator_updates=validator_updates,
         )
     elif action == "retry":
         transitioned = await fail_target(
@@ -387,6 +435,8 @@ async def _finalize(
     max_pages: int = DEFAULT_MAX_PAGES,
     fetched_at: datetime | None = None,
     events: tuple = (),
+    response_headers: Mapping[str, str] | None = None,
+    redirected: bool = False,
 ) -> JobResult:
     """Atomically transition the target and persist all related job output.
 
@@ -455,10 +505,17 @@ async def _finalize(
                 )
 
             # The target is row-locked. Validate/transition it before the writes.
+            validator_updates = None
+            if action == "complete" and row is not None:
+                validator_updates = _next_validators(
+                    http_status, response_headers or {}, parsed=processed is not None,
+                    redirected=redirected, stored=(row.etag, row.last_modified_at),
+                )
             transitioned = await _transition_target(
                 session, action=action, target_id=target_id,
                 expected_lease_until=expected_lease_until, interval_seconds=interval_seconds,
-                retry_after_seconds=retry_after_seconds)
+                retry_after_seconds=retry_after_seconds,
+                validator_updates=validator_updates)
 
             if not transitioned:
                 measurements.update(result="stale", reason="Lease expired before target transition")
@@ -476,13 +533,11 @@ async def _finalize(
                     duration_seconds=elapsed,
                 )
 
-            
             if action == "complete" and http_status in (404, 410):
                 await _mark_missing_resource(session, row, target_id=target_id,
                                              attempt_id=attempt_id, http_status=http_status)
 
             if action == "complete" and parsed is not None and processed is not None:
-                
                 await _apply_noindex(session, parsed, processed)
 
                 documents_saved, documents_stored, kept_existing = await _store_processed_documents(

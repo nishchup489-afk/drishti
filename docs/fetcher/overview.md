@@ -22,6 +22,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | ID | Type | Title | Status |
 | --- | --- | --- | --- |
 | [ADR-0016](ADR-0016-bounded-hop-fetching.md) | decision | Stream bounded responses through a policy-approved single-hop transport | accepted |
+| [ADR-0058](ADR-0058-conditional-get-validators-on-the-target.md) | decision | Store HTTP validators on the crawl target and revalidate only its own URL | accepted |
 | [INC-0010](INC-0010-transport-error-identity.md) | incident | Transport exceptions and shadowed policy errors broke classification | resolved |
 
 ## Decisions to record
@@ -34,3 +35,6 @@ The identified decisions for this feature are indexed above. Record new decision
 - Preserve exception taxonomy and decoded-byte enforcement when changing HTTP clients.
 - Do not collapse all transport failures into a generic retry.
 - Test exception identity across the module boundary.
+- Do not store validators from a response that was not parsed or that came from a redirect.
+- Clear the validators whenever stored documents are marked unavailable or must be parsed again.
+- Send validators on the first hop only.

@@ -60,7 +60,8 @@ def test_worker_sitemap_uses_policy_then_normal_finalization(monkeypatch):
     async def run():
         now = datetime.now(timezone.utc)
         target = SimpleNamespace(id=1, source_id=1, fetch_url="https://example.com/sitemap.xml", state="leased",
-            lease_until=now + timedelta(minutes=5), kind="sitemap", depth=0)
+            lease_until=now + timedelta(minutes=5), kind="sitemap", depth=0,
+        etag=None, last_modified_at=None, last_fetched_at=None)
         class Session:
             async def __aenter__(self): return self
             async def __aexit__(self, *args): return False

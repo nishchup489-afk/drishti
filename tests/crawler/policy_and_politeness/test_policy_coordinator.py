@@ -46,13 +46,18 @@ class FakeOneHopFetcher:
     def __post_init__(self):
         self.calls = []
 
-    async def fetch_once(self, *, url, approved_ips, max_body_bytes, timeout_seconds, user_agent):
+    async def fetch_once(
+        self, *, url, approved_ips, max_body_bytes, timeout_seconds, user_agent,
+        if_none_match=None, if_modified_since=None,
+    ):
         self.calls.append({
             "url": url,
             "approved_ips": approved_ips,
             "max_body_bytes": max_body_bytes,
             "timeout_seconds": timeout_seconds,
             "user_agent": user_agent,
+            "if_none_match": if_none_match,
+            "if_modified_since": if_modified_since,
         })
         response = self.handler(url)
         if asyncio.iscoroutine(response):
@@ -125,6 +130,8 @@ def test_success_approved_ips_forwarded_to_fetcher(env):
         max_body_bytes=2_000_000,
         timeout_seconds=15.0,
         user_agent="DevelopersEyeBot",
+        if_none_match=None,
+        if_modified_since=None,
     )]
 
 
@@ -181,7 +188,11 @@ def test_redirect_rechecks_host_dns_and_robots(env):
                 if url == "https://example.com/docs"
                 else OneHopResponse(200, {}, b"new"))
     coordinator, fetcher = make(handler)
-    result = run(coordinator.fetch(None, "https://example.com/docs"))
+    etag = 'W/"previous"'
+    last_modified = "Wed, 21 Oct 2015 07:28:00 GMT"
+    result = run(coordinator.fetch(
+        None, "https://example.com/docs", if_none_match=etag, if_modified_since=last_modified,
+    ))
     assert result.decision == RobotsDecision.ALLOW
     assert result.body == b"new"
     assert result.redirect_chain == (
@@ -192,6 +203,10 @@ def test_redirect_rechecks_host_dns_and_robots(env):
         "https://example.com/docs", "https://docs.example.com/other",
     ]
     assert len(fetcher.calls) == 2
+    assert fetcher.calls[0]["if_none_match"] == etag
+    assert fetcher.calls[0]["if_modified_since"] == last_modified
+    assert fetcher.calls[1]["if_none_match"] is None
+    assert fetcher.calls[1]["if_modified_since"] is None
 
 
 def test_unapproved_redirect_stops_before_second_request(env):

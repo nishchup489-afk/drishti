@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import timezone
+from email.utils import format_datetime
 
 import asyncio
 import random
@@ -199,6 +201,17 @@ async def process_job(
             allowed_hosts = tuple(source.allowed_hosts)
             interval_seconds = source.crawl_interval_seconds
             url = current.fetch_url
+            # A completed earlier fetch makes this a revisit (the 304-share metric).
+            revisit = current.last_fetched_at is not None
+            if_none_match = current.etag
+            if_modified_since = (
+                format_datetime(
+                    current.last_modified_at.astimezone(timezone.utc),
+                    usegmt=True,
+                )
+                if current.last_modified_at is not None
+                else None
+            )
             kind = current.kind
             depth = current.depth
             scope = CrawlScope.from_config(source.config)
@@ -211,7 +224,7 @@ async def process_job(
 
     measurements = {"version": 1, "fetch_success": False, "parsed": False,
                     "accepted": 0, "skipped": [], "stored": 0, "documents": [],
-                    "pages_fetched": 0, "documents_stored": 0}
+                    "pages_fetched": 0, "documents_stored": 0, "revisit": revisit}
     # Success-path progress events wait for the finalize transaction, so a
     # successful page costs two transactions. Failures still commit at once.
     pending: list[tuple] = []
@@ -246,7 +259,10 @@ async def process_job(
             # Each robots_cache read or write commits on its own, so no database
             # connection is ever held while waiting on a remote server.
             fetch_started = time.perf_counter()
-            fetched = await coordinator.fetch(ShortTransactions(session_factory), url)
+            fetched = await coordinator.fetch(
+                ShortTransactions(session_factory), url,
+                if_none_match=if_none_match, if_modified_since=if_modified_since,
+            )
             response_has_success_status = (
                 fetched.decision == RobotsDecision.ALLOW
                 and fetched.status_code is not None
@@ -365,6 +381,8 @@ async def process_job(
         max_pages=scope.max_pages,
         fetched_at=fetched.fetched_at if fetched else None,
         events=tuple(pending),
+        response_headers=fetched.headers if fetched else None,
+        redirected=fetched is not None and len(fetched.redirect_chain) > 1,
         )
 
     try:
