@@ -38,6 +38,8 @@ to refresh this index as Markdown pages change.
 - [Document persistence and availability](../docs/document-writer/overview.md)
 - [Stream bounded responses through a policy-approved single-hop transport](../docs/fetcher/ADR-0016-bounded-hop-fetching.md)
 - [Store HTTP validators on the crawl target and revalidate only its own URL](../docs/fetcher/ADR-0058-conditional-get-validators-on-the-target.md)
+- [Verify unchanged answers with a full download at least every 15 days](../docs/fetcher/ADR-0059-verify-unchanged-answers-with-full-downloads.md)
+- [How far a 304 answer can be trusted](../docs/fetcher/EXP-0012-trust-in-304-answers.md)
 - [Transport exceptions and shadowed policy errors broke classification](../docs/fetcher/INC-0010-transport-error-identity.md)
 - [Bounded fetcher](../docs/fetcher/overview.md)
 - [Batch adjacent CPU checkpoints and write full attempt summaries at completion](../docs/monitoring-and-telemetry/ADR-0055-batched-cpu-checkpoints-and-terminal-attempt-summaries.md)
