@@ -15,11 +15,25 @@ import httpx
 from crawler.policy_and_politeness.redirect_policy import validate_redirect_url
 
 from config.fetcher import FetcherConfig
+from crawler.records import HttpExchange
 
 from .client import create_pinned_client
 from .errors import FetcherSecurityError, ResponseTooLargeError
 from .schemas import OneHopResponse
 from .transport import validate_approved_ips
+
+
+def _exchange(response: httpx.Response) -> HttpExchange:
+    """Keep what was sent and received; response.headers would merge repeated names."""
+    request = response.request
+    version = response.http_version.encode("ascii")
+    reason = response.extensions.get("reason_phrase", b"")
+    return HttpExchange(
+        request_line=b"%s %s HTTP/1.1" % (request.method.encode("ascii"), request.url.raw_path),
+        request_headers=tuple(request.headers.raw),
+        status_line=b"%s %d %s" % (version, response.status_code, reason),
+        response_headers=tuple(response.headers.raw),
+    )
 
 
 class HTTPXHopFetcher:
@@ -88,14 +102,15 @@ class HTTPXHopFetcher:
                     async with client.stream("GET", canonical_url, headers=headers) as response:
                         response_headers = dict(response.headers)
                         status = response.status_code
+                        exchange = _exchange(response)
 
                         # Redirects and errors are handled by PolicyCoordinator.
                         # Do not read potentially large error/redirect bodies.
                         if status != 200:
-                            return OneHopResponse(status, response_headers)
+                            return OneHopResponse(status, response_headers, exchange=exchange)
 
                         if not self.config.permits_media_type(response.headers.get("content-type")):
-                            return OneHopResponse(status, response_headers)
+                            return OneHopResponse(status, response_headers, exchange=exchange)
 
                         encoding = response.headers.get("content-encoding", "identity").strip().casefold()
                         if encoding not in ("", "identity"):
@@ -124,7 +139,7 @@ class HTTPXHopFetcher:
                                 )
                             body_chunks.append(chunk)
 
-                        return OneHopResponse(status, response_headers, b"".join(body_chunks))
+                        return OneHopResponse(status, response_headers, b"".join(body_chunks), exchange)
         except TimeoutError:
             # Coordinator already interprets TimeoutError as a temporary failure.
             raise

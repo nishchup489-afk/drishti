@@ -13,6 +13,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    NonNegativeInt,
     PlainSerializer,
     PositiveInt,
     field_validator,
@@ -93,6 +94,20 @@ class RobotsDecision(StrEnum):
     DEFER = "defer"
 
 
+class HttpExchange(_Record):
+    """One request and its response head, as bytes and before any merging.
+
+    Both header lists keep their order, their case and repeated names.
+    """
+
+    model_config = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
+
+    request_line: bytes
+    request_headers: tuple[tuple[bytes, bytes], ...]
+    status_line: bytes
+    response_headers: tuple[tuple[bytes, bytes], ...]
+
+
 class FetchRecord(_Record):
     """The outcome and payload of one policy-checked fetch."""
 
@@ -113,6 +128,19 @@ class FetchRecord(_Record):
     retry_after_seconds: float | None = None
     sitemap_urls: tuple[str, ...] = ()
     fetched_at: AwareDatetime = Field(default_factory=_utc_now)
+    # The last hop's request and response; None when no response was received.
+    exchange: HttpExchange | None = None
+
+
+class RawRecord(_Record):
+    """Where one WARC record is stored, and the digest of the page body it stands for."""
+
+    warc_file: str
+    warc_offset: NonNegativeInt
+    warc_length: PositiveInt
+    payload_digest: str
+    # A revisit holds no body. It refers to the original that has the same content.
+    revisit: bool = False
 
 
 class ParsedDocument(_Record):

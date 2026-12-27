@@ -249,6 +249,7 @@ class PolicyCoordinator:
                 body=response.body if response and decision == RobotsDecision.ALLOW else b"",
                 retry_after_seconds=retry_after_seconds,
                 sitemap_urls=tuple(sitemap_urls),
+                exchange=response.exchange if response else None,
             )
 
         while True:
