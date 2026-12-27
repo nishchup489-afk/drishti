@@ -54,7 +54,7 @@ The benchmark disables every source in the database it uses. Point it only at a 
 
 [EXP-0012](../../../docs/fetcher/EXP-0012-trust-in-304-answers.md) revisited 96 pages on 10 real documentation sites. 56 answered `304`, a full download confirmed every one, and the revisit used 81% fewer body bytes. No page changed during the 28 minutes of the test, so it does not show how these sites behave after an edit.
 
-On fake servers that wrongly answer `304`, the stored copy stayed outdated for up to 58.5 of 60 simulated days. [ADR-0059](../../../docs/fetcher/ADR-0059-verify-unchanged-answers-with-full-downloads.md) therefore plans a full download at least every 15 days, to be built with checklist 1.2.
+On fake servers that wrongly answer `304`, the stored copy stayed outdated for up to 58.5 of 60 simulated days. [ADR-0059](../../../docs/fetcher/ADR-0059-verify-unchanged-answers-with-full-downloads.md) therefore requires a full download at least every 15 days. It was built with [checklist 1.2](../1.2/raw-page-storage.md).
 
 ## Migrations
 

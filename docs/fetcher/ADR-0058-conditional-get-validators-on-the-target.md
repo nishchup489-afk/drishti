@@ -66,7 +66,7 @@ ETags are stored exactly as received, including quotes and `W/`. An empty or non
   - A parser or processor change does not reach unchanged pages. Clear both columns for the affected targets to force a full fetch.
   - A `304` does not refresh `document.last_seen_at`. `crawl_target.last_fetched_at` records the visit.
   - If a site changes only its `X-Robots-Tag` header and keeps its ETag, a `304` hides that change.
-  - A server that wrongly answers `304` hides a change for as long as it keeps doing so. [ADR-0059](ADR-0059-verify-unchanged-answers-with-full-downloads.md) plans a limit.
+  - A server that wrongly answers `304` hides a change for as long as it keeps doing so. [ADR-0059](ADR-0059-verify-unchanged-answers-with-full-downloads.md) limits this to 15 days.
 - What now depends on this decision: the 304 share in the crawler report.
 
 ## Invariants

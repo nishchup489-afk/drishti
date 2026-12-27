@@ -15,6 +15,7 @@ related:
 - ADR-0011
 - ADR-0002
 - ADR-0019
+- ADR-0060
 ---
 
 # ADR-0021: Persist extracted documents rather than raw HTML in the primary store
@@ -22,6 +23,8 @@ related:
 ## TL;DR
 
 Store normalized searchable content and metadata, with the writer deciding insert/update behavior. Retain document identity when pages become unavailable; searchable index state is removed separately.
+
+> **Partly replaced on 2026-12-27.** [ADR-0060](ADR-0060-raw-responses-in-warc-files.md) keeps the original responses in WARC files. "Raw HTML is not retained" below no longer applies. The primary store still holds only extracted documents.
 
 ## Context
 
@@ -75,5 +78,5 @@ Regression coverage to run when changing behavior (not a claim of a new test run
 
 ## Rules for future changes
 
-- Do not add raw-body persistence without retention, size and replay contracts.
+- Follow ADR-0060 for raw responses. Do not store bodies in PostgreSQL.
 - Keep removal and revival semantics covered by persistence tests.

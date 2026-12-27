@@ -9,14 +9,14 @@ After this change a crawl saves the original HTTP response of every parsed page 
 ## Progress
 
 - [x] (2026-12-27 04:50Z) FastWARC 2.1.0 proven on Python 3.14.4 on Windows: records read back by offset and length with FastWARC and `warcio`.
-- [ ] Carry the exchange (request, status line, original headers) through frozen records.
-- [ ] WARC writer.
-- [ ] Schema and migration.
-- [ ] Worker job, finalize and the 15-day rule.
-- [ ] Tests.
-- [ ] Measurements.
-- [ ] ADR-0060, overviews, checklist, project log.
-- [ ] Ruff, Pyright, migration cycle, `pip-audit`, full suites, review of the diff.
+- [x] (2026-12-27) Carry the exchange (request, status line, original headers) through frozen records.
+- [x] (2026-12-27) WARC writer.
+- [x] (2026-12-27) Schema and migration, revision `4c1e7a9d2b60`.
+- [x] (2026-12-27) Worker job, finalize and the 15-day rule.
+- [x] (2026-12-27) Tests.
+- [x] (2026-12-27) Measurements.
+- [x] (2026-12-27) ADR-0060, overviews, checklist, project log.
+- [x] (2026-12-27) Ruff, Pyright, migration cycle, `pip-audit`, full suites, review of the diff.
 
 ## Surprises & Discoveries
 
@@ -26,6 +26,10 @@ After this change a crawl saves the original HTTP response of every parsed page 
   Evidence: `verify_block_digest()` returned False after parsing and True with `parse_http=False`.
 - Observation: `os.fsync` after each record is cheap here.
   Evidence: median 0.43 ms for 20 KB on the development laptop's SSD.
+- Observation: a second foreign key between attempts and targets makes a SQLAlchemy join without a condition fail.
+  Evidence: `AmbiguousForeignKeysError` in one test. No production query joins them that way.
+- Observation: at full load, throughput fell by about 5%. When politeness limits the speed, it did not change.
+  Evidence: the tables in ADR-0060.
 
 ## Decision Log
 
@@ -41,7 +45,7 @@ After this change a crawl saves the original HTTP response of every parsed page 
 
 ## Outcomes & Retrospective
 
-To be written.
+Every parsed page now leads to its exact response, and a wrong `304` can hide a change for at most 15 days. A 115 KB page takes 21 KB on disk. The planning estimate of 20 KB was close. Reading from the command line, deletion after 30 days and repair of damaged files remain for A2. ADR-0060 holds the contract they need.
 
 ## Context and Orientation
 

@@ -14,6 +14,7 @@ superseded_by: null
 related:
 - ADR-0021
 - ADR-0058
+- ADR-0060
 - EXP-0012
 ---
 
@@ -23,13 +24,13 @@ related:
 
 A page's `304` answers are trusted for at most 15 days after its last full download. Then Drishti leaves the validators out once and downloads the page. A wrong `304` looks the same as a correct one, so a full download is the only way to find out.
 
-**Planned.** Checklist 1.2 implements it. Until then the crawler sends validators whenever it has them.
+Implemented on 2026-12-27 with raw storage ([ADR-0060](../document-writer/ADR-0060-raw-responses-in-warc-files.md)).
 
 ## Context
 
 [ADR-0058](ADR-0058-conditional-get-validators-on-the-target.md) lets an unchanged page answer `304` without a body. The answer depends on the server being right. In [EXP-0012](EXP-0012-trust-in-304-answers.md) a server that wrongly answered `304` kept Drishti's copy outdated for 58.5 of 60 simulated days, and nothing would have ended it.
 
-Checklist 1.2 also stores raw responses. A page crawled before that has validators but no stored original, and would not get one while it keeps answering `304`.
+ADR-0060 stores raw responses. A page crawled before that has validators but no stored original, and would not get one while it keeps answering `304`.
 
 ## Decision
 
@@ -38,11 +39,11 @@ On each visit the worker sends the stored validators only if both are true:
 1. The target's last full download was less than 15 days ago.
 2. A raw copy of the page is stored.
 
-Otherwise it sends none, and the server returns the full page. The parsed `200` then replaces the validators under the ADR-0058 rules and restarts the 15 days. A `304` does not restart them.
+Otherwise it sends none, and the server returns the full page. The parsed `200` then replaces the validators under the ADR-0058 rules and restarts the 15 days, even if the bytes are the same. A `304` does not restart them. If the raw copy cannot be read when a `304` arrives, the period ends at once and the next visit downloads the page.
 
 The 15 days are one constant for every site. Checklist 1.6 may shorten the period per site from measured changes.
 
-The period does not depend on raw retention, because retention never deletes a page's newest raw copy. The raw storage decision in checklist 1.2 owns that rule.
+The period does not depend on raw retention, because retention never deletes a page's newest raw copy. ADR-0060 owns that rule.
 
 ## Options considered
 
@@ -59,12 +60,12 @@ Fresh data matters more to this project than a small bandwidth saving. On an hon
 
 ## Consequences
 
-- Gained: a limit on how long a wrong `304` can hide a change, and a raw original for pages crawled before checklist 1.2.
+- Gained: a limit on how long a wrong `304` can hide a change, and a raw original for pages crawled before ADR-0060.
 - Accepted limitations / tech debt:
   - A change can still stay hidden until the next full download.
   - A page visited less often than every 15 days is downloaded in full on every visit.
-  - After checklist 1.2 is deployed, every page with validators is downloaded in full once.
-- What now depends on this decision: the raw storage pointer and the time of the last full download, both added by checklist 1.2.
+  - After ADR-0060 is deployed, every page with validators is downloaded in full once.
+- What now depends on this decision: `crawl_target.raw_attempt_id` and `crawl_target.last_full_fetch_at`.
 
 ## Invariants
 
@@ -82,7 +83,7 @@ Fresh data matters more to this project than a small bandwidth saving. On an hon
 - Measured: EXP-0012. The benefit and cost are from fake servers.
 - Measured: 0 of 56 real `304` answers were wrong, but no sampled page changed during the 28 minutes of the test.
 - Assumed: some real servers give wrong `304` answers after an edit. No case has been observed.
-- Tests: none yet. Checklist 1.2 adds them.
+- Tests: `tests/crawler/worker/test_raw_storage.py`.
 
 ## Revisit when
 

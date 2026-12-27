@@ -23,6 +23,8 @@ to refresh this index as Markdown pages change.
 - [Groundwork 0.1 — Release closeout](groundwork/groundwork-release.md)
 - [History 1.1 — HTTP validators and content fingerprints](M1/1.1/etag-and-last-modified.md)
 - [Execution plan: unchanged pages cost no download on a revisit](M1/1.1/execplan-conditional-get.md)
+- [Execution plan: every stored page can be traced to the exact response it came from](M1/1.2/execplan-raw-page-storage.md)
+- [History 1.2 — Raw page storage](M1/1.2/raw-page-storage.md)
 - [Standalone crawl monitor — first run](standalone-crawl-monitor.md)
 
 ## Documentation
@@ -34,6 +36,7 @@ to refresh this index as Markdown pages change.
 - [Persist extracted documents rather than raw HTML in the primary store](../docs/document-writer/ADR-0021-extracted-content-and-writer-ownership.md)
 - [A feed or API record never replaces a fetched page, and only a page can remove or revive one](../docs/document-writer/ADR-0050-feed-records-never-replace-fetched-pages.md)
 - [Preserve first acquisition ownership and reject poorer replacement content](../docs/document-writer/ADR-0052-acquisition-provenance-and-content-quality.md)
+- [Keep the original response of every parsed page in local WARC files](../docs/document-writer/ADR-0060-raw-responses-in-warc-files.md)
 - [Thin pages and competing sources replaced richer content and ownership](../docs/document-writer/INC-0037-thin-pages-and-competing-sources-replaced-content.md)
 - [Document persistence and availability](../docs/document-writer/overview.md)
 - [Stream bounded responses through a policy-approved single-hop transport](../docs/fetcher/ADR-0016-bounded-hop-fetching.md)
