@@ -14,6 +14,7 @@ Each area below has an overview with its purpose, its rules and a list of its re
 | Which page is crawled next, and when is a failed page retried? | [Scheduler and leases](scheduler-and-leases/overview.md) |
 | What happens when a page has not changed? | [Fetcher](fetcher/overview.md) |
 | What is stored for a page? | [Document persistence](document-writer/overview.md) |
+| How do I see the original response of a page? | [Show a stored page](../README.md#show-a-stored-page) |
 | What happens after a crash or a database restart? | [Worker lifecycle and recovery](worker-runtime/overview.md) |
 | What is done and what comes next? | [Checklist](../CHECKLIST.md) |
 

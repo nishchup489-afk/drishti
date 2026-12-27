@@ -7,7 +7,9 @@ area: crawler
 feature: document-writer
 code:
 - crawler/writer/raw_pages.py
+- crawler/raw_show.py
 - crawler/records.py:HttpExchange
+- crawler/records.py:StoredResponse
 - crawler/fetcher/fetch.py
 - crawler/worker/jobs/jobs.py
 - crawler/worker/jobs/utility.py:_finalize
@@ -51,7 +53,7 @@ WARC (ISO 28500) is the standard file format for web archives. A file is a list 
 
 This covers pages, sitemaps, feeds and API answers. "Same bytes" compares SHA-256 digests of the body. Different bytes with the same text are a new original.
 
-A `revisit` names the original it refers to by record ID, URL and date. The writer reads these from the original itself, so a missing original is noticed.
+A `revisit` names the original it refers to by record ID, URL and date. The writer reads these from the original itself and checks all of it, so a missing or damaged original is noticed.
 
 `WARC-Date` is the time the answer had arrived. The duration of the fetch stays in the attempt's telemetry.
 
@@ -81,6 +83,27 @@ A full download sets `last_full_fetch_at`, even if the bytes are the same. A `30
 
 Fetch, parse, write the record, finalize. The write has no open transaction. A finalize repeated after a deadlock neither fetches nor writes again. If the write fails, the attempt fails with `error_category` `persistence`, nothing is stored, and the target is retried with the normal backoff. A record whose finalize failed stays in the file without a pointer.
 
+### Reading
+
+`read_raw_record` in `crawler/writer/raw_pages.py` is the only reader. It opens the file at the stored offset and reads the stored length, so damage elsewhere in the file does not matter. It returns a record only if all of this holds:
+
+1. The file exists and holds that many bytes at that position.
+2. The bytes are exactly one gzip member with a correct checksum. zlib checks this, because FastWARC accepts a member that was cut off.
+3. The record has the expected type and the payload digest from the database.
+4. For an original, the SHA-256 digest of the body is that same digest.
+
+Otherwise it raises `RawRecordError` with the reason. Nothing is returned in part.
+
+`drishti raw show <url> [--at <date or time>]` shows the newest visit, or the newest one that started at or before `--at`. The URL is normalized as in the frontier. If several sources have the URL, the newest visit of all of them counts. The command also compares the record's URL and time with the visit's telemetry, because two visits can have the same body.
+
+Only the body goes to stdout. The visit, the visit that stored the body, and the response headers go to stderr. On a terminal, control and invisible characters are printed as escapes such as `\x1b`. `--output` saves the exact bytes to a new file, because Windows PowerShell 5.1 changes redirected bytes. The command uses a read-only transaction and never writes to `data/warc/`.
+
+### Recovery
+
+Before the worker sends validators, it reads and checks the whole original. If that fails, it sends none, and the server returns the full page. That page is then stored as a new original, even if its bytes are the same. The check runs in a thread and outside any transaction. If the original becomes unreadable between the check and a `304`, the next visit downloads the page.
+
+A damaged record stays in its file and the attempt keeps its pointer, so `raw show` still reports the damage for that visit.
+
 ### Retention
 
 - A page's newest original is never deleted, whatever its age.
@@ -98,6 +121,8 @@ The foreign key on `raw_attempt_id` stops anyone from deleting the attempt with 
 | All pointer columns on the target | One table | Loses the pointers of earlier visits, which page versions (checklist 1.4) need | rejected |
 | A separate table for raw records | Clean separation | One more insert per page for a one-to-one relation | rejected |
 | Original's record ID, URL and date in the database | No file read for a `304` | Three more columns, and a missing file stays hidden | rejected |
+| Check only that the file exists before sending validators | Slightly less work | Damage is found only after a `304`, so the page is recovered one visit later | rejected: the full check costs well under 1 ms |
+| Mark damaged originals in a new column | No file read before the request | Needs a scan that finds the damage first | rejected: the check needs no stored state |
 | S3 storage or a storage interface | Off the machine | No crawl needs it yet | deferred |
 
 ## Why
@@ -138,7 +163,8 @@ The pointer sits on the attempt because an attempt is one visit and a record is 
 
 - Disk full: the partial record is cut off, the attempt fails, and the target is retried.
 - Crash after the write: the record has no pointer. The page is fetched again when its lease expires.
-- Crash during the write: the file ends in a partial record. Earlier records stay readable by offset. Repairing such files is **planned**.
+- Crash during the write: the file ends in a partial record that no pointer leads to. Earlier records stay readable by offset. The file is not repaired.
+- Damaged or missing file: `raw show` ends with an error and exit code 1. Other records in the file stay readable. The page is downloaded in full at its next visit.
 
 ## Evidence
 
@@ -158,6 +184,20 @@ One million such pages would need about 21 GB for the first copy and about 1 GB 
 
 Single pairs at full load differed by 2 to 11%, so the 5% is approximate. The fake pages are about 3 KB.
 
+Cost of checking the original before a conditional request, on 60 saved documentation pages of 92 KB on average, already in the system's file cache:
+
+| Median | 95th percentile | Slowest |
+| --- | --- | --- |
+| 0.26 ms | 0.61 ms | 1.6 ms |
+
+A `304` costs this twice, because the writer checks the original again before it refers to it. A page without validators skips the check before the request.
+
+| Recrawl on a fake web in which every page answers `304` (4 workers, 400 hosts, 6,000 pages, 4 runs each) | Before | After |
+| --- | --- | --- |
+| At full load | 329 requests/s | 320 requests/s (−2.5%) |
+
+Single pairs differed by −9% to +1%, so the 2.5% is within the noise. The fake pages are about 3 KB. Reading from a slow or uncached disk was not measured.
+
 - Repeat with `tests/benchmarks/bench_raw_pages.py` and `tests/benchmarks/fake_web_load.py`.
 - Assumed: other sites have pages of similar size.
 - Not tested: a disk that is really full. The tests simulate the error.
@@ -175,6 +215,8 @@ Single pairs at full load differed by 2 to 11%, so the 5% is approximate. The fa
 - Do not delete or overwrite a page's newest original.
 - Do not write a WARC record inside a transaction or inside the replayable finalize.
 - Do not append to a WARC file that another process created.
+- Read records only through `read_raw_record`, and never return a record that failed a check.
+- Do not send validators before the whole original was checked.
 - Do not log header values or bodies, and do not publish `data/warc/`. The files can hold cookies.
 - Do not store a header that claims an encoding or length the stored body does not have.
 - Regression tests that must keep passing: `test_raw_pages.py`, `test_raw_storage.py`, `test_write_path_round_trips_per_page`.

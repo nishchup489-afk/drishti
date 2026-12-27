@@ -128,8 +128,8 @@ The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 - [x] Store a pointer on the attempt or version row: `warc_file`, `warc_offset`, `warc_length`
 - [ ] Storage target behind an interface: local filesystem first, S3-compatible second
 - [ ] Retention setting (keep raw for N days or N versions)
-- [ ] CLI to read one record back by URL + timestamp
-- [ ] Tests: write → read round-trip, rotation, corrupt or truncated file handling
+- [x] CLI to read one record back by URL + timestamp (`drishti raw show`)
+- [x] Tests: write → read round-trip, rotation, corrupt or truncated file handling
 - **Done when:** any stored version can be traced back to its exact raw response.
 
 ### 1.3 Replay

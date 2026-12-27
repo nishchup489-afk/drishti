@@ -37,7 +37,7 @@ ADR-0060 stores raw responses. A page crawled before that has validators but no 
 On each visit the worker sends the stored validators only if both are true:
 
 1. The target's last full download was less than 15 days ago.
-2. A raw copy of the page is stored.
+2. A raw copy of the page is stored, and the worker has just read and checked all of it (ADR-0060).
 
 Otherwise it sends none, and the server returns the full page. The parsed `200` then replaces the validators under the ADR-0058 rules and restarts the 15 days, even if the bytes are the same. A `304` does not restart them. If the raw copy cannot be read when a `304` arrives, the period ends at once and the next visit downloads the page.
 
@@ -70,7 +70,7 @@ Fresh data matters more to this project than a small bandwidth saving. On an hon
 ## Invariants
 
 - A target whose last full download is 15 days old or older sends no validators.
-- A target without a stored raw copy sends no validators.
+- A target without a readable raw copy sends no validators.
 - A `304` never counts as a full download.
 
 ## Failure modes
