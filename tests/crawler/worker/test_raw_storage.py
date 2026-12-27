@@ -27,7 +27,7 @@ from db.models.crawler_frontier import CrawlTarget
 from db.models.documents import Document
 from db.models.source import Source
 from db.schemas.crawler_frontier import CrawlTargetCreate, CrawlTargetRead
-from tests.http_doubles import one_hop_response
+from tests.http_doubles import fetch_result, one_hop_response
 
 HTML = {"Content-Type": "text/html", "ETag": '"1"'}
 TEXT = "A Python generator yields one value at a time, so a long file needs little memory."
@@ -79,6 +79,14 @@ class Site:
     async def set_target(self, **values):
         async with self.factory() as session, session.begin():
             await session.execute(update(CrawlTarget).where(CrawlTarget.fetch_url == self.url).values(**values))
+
+    def damage(self, attempt):
+        """Change one byte of the record's checksum, and nothing else in the file."""
+        with open(self.directory / attempt.warc_file, "r+b") as file:
+            file.seek(attempt.warc_offset + attempt.warc_length - 6)
+            byte = file.read(1)[0]
+            file.seek(-1, os.SEEK_CUR)
+            file.write(bytes([byte ^ 1]))
 
     async def documents(self):
         async with self.factory() as session:
@@ -194,12 +202,36 @@ async def test_validators_are_withheld_without_a_full_copy(site, missing):
     assert site.sent == [None]
 
 
-async def test_304_whose_original_disappeared_leads_to_a_full_download(site):
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "damaged"])
+@pytest.mark.parametrize("body", [page(), page(build="2")], ids=["same-bytes", "new-bytes"])
+async def test_page_with_an_unusable_original_is_downloaded_in_full(site, missing, body):
     _, original, _ = await site.crawl(ok())
     site.writer.close()
-    (site.directory / original.warc_file).unlink()
+    if missing:
+        (site.directory / original.warc_file).unlink()
+    else:
+        site.damage(original)
 
-    result, attempt, target = await site.crawl(NOT_MODIFIED)
+    result, attempt, target = await site.crawl(ok(body))
+    assert site.sent == [None] and result.outcome == "success"
+    assert target.raw_attempt_id == attempt.id and attempt.warc_refers_to_id is None
+    assert site.record(attempt)[3] == body
+
+    # The new copy is good, so validators are sent again.
+    await site.crawl(NOT_MODIFIED)
+    assert site.sent == ['"1"']
+
+
+async def test_304_whose_original_disappeared_meanwhile_leads_to_a_full_download(site):
+    _, original, _ = await site.crawl(ok())
+    site.writer.close()
+
+    async def lose_the_file():
+        (site.directory / original.warc_file).unlink()
+        return NOT_MODIFIED
+
+    result, attempt, target = await site.crawl(lose_the_file)
+    assert site.sent == ['"1"']
     assert result.outcome == "not_modified" and attempt.warc_file is None
     assert target.last_full_fetch_at is None
 
@@ -274,7 +306,7 @@ async def test_attempt_with_the_newest_copy_cannot_be_deleted(site):
 @pytest.mark.parametrize(("age", "sent"), [
     (FULL_PERIOD, None), (FULL_PERIOD - timedelta(microseconds=1), '"1"'),
 ], ids=["exactly-15-days", "one-microsecond-less"])
-async def test_exact_end_of_the_period(monkeypatch, age, sent):
+async def test_exact_end_of_the_period(monkeypatch, tmp_path, age, sent):
     """PostgreSQL's clock cannot be stopped, so a double answers the claim check."""
     from contextlib import asynccontextmanager
     from unittest.mock import AsyncMock
@@ -282,6 +314,11 @@ async def test_exact_end_of_the_period(monkeypatch, age, sent):
     from crawler.worker.jobs import jobs
 
     now = datetime.now(timezone.utc)
+    writer = RawPageWriter(tmp_path)
+    original = writer.write(fetch_result(
+        RobotsDecision.ALLOW, "Fetched", "https://example.com/docs", "https://example.com/docs",
+        status_code=200, headers=HTML, body=page()), None)
+    writer.close()
     target = SimpleNamespace(
         id=1, source_id=1, fetch_url="https://example.com/docs", state="leased", kind="page", depth=0,
         lease_until=now + timedelta(minutes=5), last_fetched_at=now, etag='"1"', last_modified_at=None,
@@ -293,7 +330,8 @@ async def test_exact_end_of_the_period(monkeypatch, age, sent):
         @asynccontextmanager
         async def begin(self): yield self
         async def execute(self, query):
-            return SimpleNamespace(one_or_none=lambda: (target, now, "a.warc.gz", 0, 1, "sha256:A"))
+            return SimpleNamespace(one_or_none=lambda: (
+                target, now, original.warc_file, original.warc_offset, original.warc_length, original.payload_digest))
         def add(self, item): pass
         async def get(self, model, key):
             return SimpleNamespace(is_enabled=True, allowed_hosts=["example.com"], crawl_interval_seconds=60, config={})
@@ -303,5 +341,5 @@ async def test_exact_end_of_the_period(monkeypatch, age, sent):
     for name in ("checkpoint_batch", "_finalize"):
         monkeypatch.setattr(jobs, name, AsyncMock())
     monkeypatch.setattr(jobs, "start_attempt", AsyncMock(return_value=1))
-    await jobs.process_job(target, politeness_manager=object(), session_factory=Session)
+    await jobs.process_job(target, politeness_manager=object(), session_factory=Session, raw_writer=writer)
     assert fetch.call_args.kwargs["if_none_match"] == sent
