@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models.crawl_attempt import CrawlAttempt
 from db.models.crawl_monitor import CrawlEvent
+from crawler.records import RawRecord
 
 
 VALID_OUTCOMES = frozenset({
@@ -53,10 +54,14 @@ async def finish_attempt(
     bytes_received: int | None = None,
     error_message: str | None = None,
     telemetry: dict | None = None,
+    raw: RawRecord | None = None,
+    raw_refers_to_id: int | None = None,
 ) -> bool:
     """Finish an attempt once; return False if missing or already finished.
 
     The Worker decides outcome/retry policy; this only stores the result.
+    raw is the WARC record written for this visit. raw_refers_to_id is the
+    attempt that holds the original when that record is a revisit.
     """
     if type(attempt_id) is not int or attempt_id <= 0:
         raise ValueError("attempt_id must be a positive integer")
@@ -74,6 +79,13 @@ async def finish_attempt(
         raise TypeError("error_message must be a string or None")
     if telemetry is not None and not isinstance(telemetry, dict):
         raise TypeError("telemetry must be a dict or None")
+    pointer = {} if raw is None else {
+        "warc_file": raw.warc_file,
+        "warc_offset": raw.warc_offset,
+        "warc_length": raw.warc_length,
+        "payload_digest": raw.payload_digest,
+        "warc_refers_to_id": raw_refers_to_id,
+    }
 
     statement = (
         update(CrawlAttempt)
@@ -88,6 +100,7 @@ async def finish_attempt(
             bytes_received=bytes_received,
             error_message=error_message,
             **({"telemetry": dict(telemetry)} if telemetry is not None else {}),
+            **pointer,
         )
         .returning(CrawlAttempt.id)
     )

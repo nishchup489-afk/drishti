@@ -13,7 +13,7 @@ from sqlalchemy.dialects import postgresql
 from crawler.parser.schemas import ParsedDocument
 from crawler.processing import process_document
 from crawler.processing.schemas import ProcessingResult
-from crawler.policy_and_politeness.policy_coordinator import FetchResult
+from tests.http_doubles import fetch_result
 from crawler.policy_and_politeness.robots_policy import RobotsDecision
 from crawler.worker.jobs import jobs, utility
 from crawler.worker.telemetry import checkpoint
@@ -50,15 +50,15 @@ def test_real_parser_pipeline_checkpoints(monkeypatch, scenario):
         target = SimpleNamespace(
             id=1, source_id=1, fetch_url="https://example.com/docs", state="leased",
             lease_until=now + timedelta(minutes=5), kind="page", depth=0,
-            etag=None, last_modified_at=None, last_fetched_at=None,
+            etag=None, last_modified_at=None, last_full_fetch_at=None, last_fetched_at=None,
         )
         # The claim check: the locked target and the clock in one row.
-        session = Session([SimpleNamespace(one_or_none=lambda: (target, now))])
+        session = Session([SimpleNamespace(one_or_none=lambda: (target, now, None, None, None, None))])
         factory = lambda: session
         body = b'<html><head><title>Testing Python</title></head><body><main><h1>Testing Python</h1><p>Use async await to write concurrent programs and schedule tasks with Python.</p></main></body></html>'
         headers = {"content-type": "application/pdf" if scenario == "mime" else "text/html"}
         if scenario == "noindex": headers["x-robots-tag"] = "noindex"
-        fetched = FetchResult(decision=RobotsDecision.DENY if scenario == "blocked" else RobotsDecision.ALLOW,
+        fetched = fetch_result(decision=RobotsDecision.DENY if scenario == "blocked" else RobotsDecision.ALLOW,
             reason="Test policy", requested_url=target.fetch_url, final_url=target.fetch_url,
             status_code=404 if scenario == "http404" else 304 if scenario == "not_modified" else 200,
             headers=headers, body=b"" if scenario == "empty" else body)

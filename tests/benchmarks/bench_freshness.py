@@ -35,6 +35,7 @@ import random
 import selectors
 import statistics
 import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterable
@@ -129,14 +130,14 @@ class FakeServers:
 
     async def fetch_once(self, *, url, approved_ips, max_body_bytes, timeout_seconds, user_agent,
                          if_none_match=None, if_modified_since=None):
-        from crawler.fetcher.schemas import OneHopResponse
+        from tests.http_doubles import one_hop_response
 
         parts = urlsplit(url)
         host = parts.hostname
         if parts.path == "/robots.txt":
-            return OneHopResponse(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /\n")
+            return one_hop_response(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /\n")
         if parts.path == "/moved":
-            return OneHopResponse(301, {"location": f"https://{host}/page"})
+            return one_hop_response(301, {"location": f"https://{host}/page"})
 
         scenario, versions = self.pages[host]
         version = versions[self.current(host)]
@@ -157,9 +158,9 @@ class FakeServers:
         else:
             unchanged = if_modified_since is not None and modified <= parsedate_to_datetime(if_modified_since)
         if unchanged:
-            response = OneHopResponse(304, headers)
+            response = one_hop_response(304, headers)
         else:
-            response = OneHopResponse(200, {**headers, "content-type": "text/html"},
+            response = one_hop_response(200, {**headers, "content-type": "text/html"},
                                       page_html(f"{host} {version.label}"))
         self.last[host] = (response.status_code, len(response.body))
         return response
@@ -189,7 +190,7 @@ async def remove_rows() -> None:
         await session.execute(delete(RobotsCache).where(RobotsCache.origin.like("%.freshness.example")))
 
 
-async def synthetic(days: int, interval: int) -> list[dict]:
+async def synthetic(days: int, interval: int, raw_writer) -> list[dict]:
     from sqlalchemy import func, select, update
     import crawler.policy_and_politeness.policy_coordinator as coordinator
     from crawler.frontier.repository import enqueue_targets
@@ -234,7 +235,8 @@ async def synthetic(days: int, interval: int) -> list[dict]:
 
     async def run_job(target):
         async with slots:
-            return target.host, await process_job(target, politeness_manager=politeness, fetcher=fetcher)
+            return target.host, await process_job(target, politeness_manager=politeness, fetcher=fetcher,
+                                                  raw_writer=raw_writer)
 
     last_full = dict.fromkeys(cells, 0)
     reflected = {host: {0} for host in cells}  # versions the database held at some visit
@@ -591,11 +593,16 @@ def main() -> int:
     sys.path.insert(0, str(ROOT))
 
     async def run_synthetic():
+        from crawler.writer.raw_pages import RawPageWriter
         from db.core.session import engine
-        try:
-            return await synthetic(args.days, args.interval_days)
-        finally:
-            await engine.dispose()
+
+        with tempfile.TemporaryDirectory() as pages:
+            raw_writer = RawPageWriter(Path(pages))
+            try:
+                return await synthetic(args.days, args.interval_days, raw_writer)
+            finally:
+                raw_writer.close()
+                await engine.dispose()
 
     started = time.perf_counter()
     if args.command == "synthetic":

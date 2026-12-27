@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from crawler.policy_and_politeness.policy_coordinator import FetchResult
+from tests.http_doubles import fetch_result
 from crawler.policy_and_politeness.robots_policy import RobotsDecision
 from crawler.seed.discovery import build_initial_targets
 from crawler.worker.jobs import jobs
@@ -18,19 +18,19 @@ async def run_resource(monkeypatch, kind, body, config=None, headers=None, sitem
     now = datetime.now(timezone.utc)
     target = SimpleNamespace(id=1, source_id=1, fetch_url="https://example.com/endpoint", state="leased",
         lease_until=now + timedelta(minutes=5), kind=kind, depth=0,
-        etag=None, last_modified_at=None, last_fetched_at=None)
+        etag=None, last_modified_at=None, last_full_fetch_at=None, last_fetched_at=None)
     class Session:
         async def __aenter__(self): return self
         async def __aexit__(self, *args): return False
         @asynccontextmanager
         async def begin(self): yield self
         # The claim check reads the locked target and the clock together.
-        async def execute(self, query): return SimpleNamespace(one_or_none=lambda: (target, now))
+        async def execute(self, query): return SimpleNamespace(one_or_none=lambda: (target, now, None, None, None, None))
         def add(self, item): pass
         async def get(self, cls, id):
             return SimpleNamespace(is_enabled=True, allowed_hosts=["example.com"], crawl_interval_seconds=60,
                 config={"allowed_path_prefixes": ["/docs"], **(config or {})})
-    fetch = AsyncMock(return_value=FetchResult(RobotsDecision.ALLOW, "Fetched", target.fetch_url, target.fetch_url,
+    fetch = AsyncMock(return_value=fetch_result(RobotsDecision.ALLOW, "Fetched", target.fetch_url, target.fetch_url,
         status_code=200, headers=headers or {"content-type": "application/xml"}, body=body, sitemap_urls=sitemap_urls))
     final = AsyncMock()
     monkeypatch.setattr(jobs.PolicyCoordinator, "fetch", fetch)

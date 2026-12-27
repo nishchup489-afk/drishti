@@ -63,21 +63,21 @@ class FakeFetcher:
 
     async def fetch_once(self, *, url, approved_ips, max_body_bytes, timeout_seconds, user_agent,
                          if_none_match=None, if_modified_since=None):
-        from crawler.fetcher.schemas import OneHopResponse
+        from tests.http_doubles import one_hop_response
 
         started = time.time()
         await asyncio.sleep(self.latency * random.uniform(0.5, 1.5))
         path = urlsplit(url).path
         self.count += 1
         if self.throttle_every and self.count % self.throttle_every == 0:
-            response = OneHopResponse(429, {"retry-after": "3"}, b"")
+            response = one_hop_response(429, {"retry-after": "3"}, b"")
         elif path == "/robots.txt":
-            response = OneHopResponse(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /\n")
+            response = one_hop_response(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /\n")
         else:
             body = page_html(url)
             etag = f'"{hashlib.sha256(body).hexdigest()}"'
-            response = (OneHopResponse(304, {"etag": etag}) if if_none_match == etag
-                        else OneHopResponse(200, {"content-type": "text/html", "etag": etag}, body))
+            response = (one_hop_response(304, {"etag": etag}) if if_none_match == etag
+                        else one_hop_response(200, {"content-type": "text/html", "etag": etag}, body))
         self.log.write(json.dumps({"host": urlsplit(url).hostname, "start": started, "end": time.time(),
                                    "status": response.status_code, "bytes": len(response.body),
                                    "page": path != "/robots.txt"}) + "\n")
@@ -143,6 +143,7 @@ async def worker(args) -> int:
     from sqlalchemy import event
 
     from crawler.worker import runner
+    from crawler.writer.raw_pages import RawPageWriter
     from db.core.session import engine
 
     statements = 0
@@ -160,7 +161,8 @@ async def worker(args) -> int:
     config = runner.RunnerConfig(batch_size=args.batch_size, concurrency=args.concurrency,
                                  forever=True, poll_seconds=args.poll_seconds)
     if hasattr(runner, "build_job_handler"):
-        handler = runner.build_job_handler(min_interval_seconds=args.gap, fetcher=fetcher)
+        handler = runner.build_job_handler(min_interval_seconds=args.gap, fetcher=fetcher,
+                                           raw_writer=RawPageWriter(Path(args.warc)))
     else:  # baseline: the in-process limiter
         from crawler.policy_and_politeness.politeness_policy import PolitenessManager
         manager = PolitenessManager(max_concurrent_per_host=1, min_interval_seconds=args.gap)
@@ -320,6 +322,7 @@ def main() -> int:
                         help="Crawl the unchanged pages a second time and compare the bytes")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--log", default="")
+    parser.add_argument("--warc", default="")
     args = parser.parse_args()
 
     url = os.environ.get("BENCH_DATABASE_URL", "")
@@ -350,7 +353,7 @@ def main() -> int:
             forward = [str(item) for pair in (
                 ("--concurrency", args.concurrency), ("--batch-size", args.batch_size),
                 ("--poll-seconds", args.poll_seconds), ("--gap", args.gap), ("--latency-ms", args.latency_ms),
-                ("--seconds", args.seconds), ("--throttle-every", args.throttle_every), ("--log", log),
+                ("--seconds", args.seconds), ("--throttle-every", args.throttle_every), ("--log", log), ("--warc", args.warc),
             ) for item in pair]
             started = time.time()
             # The pool travels by environment: each worker builds its engine at import.
@@ -373,18 +376,21 @@ def main() -> int:
             ]
         report.update(run_config=run_config, worker_exit_codes=[process.returncode for process in processes],
                       worker_stats=worker_stats,
+                      warc_bytes_on_disk=sum(path.stat().st_size for path in Path(args.warc).iterdir()),
                       database_before=before, database_after=after,
                       committed_transactions=after['xact_commit'] - before['xact_commit'],
                       updated_tuples=after['tup_updated'] - before['tup_updated'])
         return report
 
     run(seed(args))
-    report = crawl()
-    passes = [report]
-    if args.recrawl:
-        run(make_pages_due())
-        report["recrawl"] = crawl()
-        passes.append(report["recrawl"])
+    # Both passes share the folder, because the second refers to the pages of the first.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as args.warc:
+        report = crawl()
+        passes = [report]
+        if args.recrawl:
+            run(make_pages_due())
+            report["recrawl"] = crawl()
+            passes.append(report["recrawl"])
     print(json.dumps(report, indent=2))
     return int(any(any(row['worker_exit_codes']) or row['gap_violations'] > 0 or row['overlapping_requests'] > 0
                    for row in passes))

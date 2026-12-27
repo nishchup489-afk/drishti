@@ -162,6 +162,27 @@ class CrawlTarget(Base):
         nullable=True,
     )
 
+    # The attempt whose WARC record is this page's newest full copy.
+    # Checked at commit, so a target and its attempts can be deleted together,
+    # but an attempt cannot be deleted while it holds the newest copy.
+    raw_attempt_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "crawl_attempt.id",
+            name="fk_crawl_target_raw_attempt",
+            deferrable=True,
+            initially="DEFERRED",
+            use_alter=True,
+        ),
+        nullable=True,
+    )
+
+    # Last parsed 200. A 304 does not change it. Null forces a full download.
+    last_full_fetch_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     # Parent Discovery Target
     discovered_from_id: Mapped[int | None] = mapped_column(
         BigInteger,

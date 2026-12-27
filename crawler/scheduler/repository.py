@@ -127,12 +127,18 @@ async def complete_target(
     crawl_interval_seconds: int,
     *,
     validator_updates: tuple[str | None, datetime | None] | None = None,
+    original_attempt_id: int | None = None,
+    full_download: bool | None = None,
 ) -> bool:
     """
     Complete a successfully crawled target.
 
     validator_updates replaces the stored ETag and Last-Modified pair; None
     leaves both columns as they are.
+
+    original_attempt_id names the attempt that stored a new full copy of the
+    page; None keeps the present one. full_download=True starts a new period in
+    which a 304 is trusted, False ends it, and None leaves it (ADR-0059).
 
     - Verify the target still has its original active lease.
     - Change state from leased to queued.
@@ -184,6 +190,13 @@ async def complete_target(
         update_stmt = update_stmt.values(
             etag=etag,
             last_modified_at=last_modified,
+        )
+
+    if original_attempt_id is not None:
+        update_stmt = update_stmt.values(raw_attempt_id=original_attempt_id)
+    if full_download is not None:
+        update_stmt = update_stmt.values(
+            last_full_fetch_at=func.now() if full_download else None,
         )
 
     # Step 3: Execute and retrieve the completed target ID
