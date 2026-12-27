@@ -1,0 +1,201 @@
+"""Append the original HTTP exchange of each stored page to WARC files on local disk."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import logging
+import os
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastwarc.stream_io import GzipWriter
+from fastwarc.warc import ArchiveIterator, WarcRecord, WarcRecordType
+
+from config.crawler import WARC_MAX_FILE_BYTES
+from crawler.records import FetchRecord, RawRecord
+
+logger = logging.getLogger(__name__)
+
+_NOT_MODIFIED_PROFILE = "http://netpreserve.org/warc/1.1/revisit/server-not-modified"
+_IDENTICAL_PROFILE = "http://netpreserve.org/warc/1.1/revisit/identical-payload-digest"
+# On 95 saved pages, level 9 took twice as long as 6 and saved 1% more.
+_GZIP_LEVEL = 6
+
+
+def _digest(data: bytes) -> str:
+    return "sha256:" + base64.b32encode(hashlib.sha256(data).digest()).decode("ascii")
+
+
+def _http_head(first_line: bytes, headers: tuple[tuple[bytes, bytes], ...]) -> bytes:
+    lines = [first_line, *(name + b": " + value for name, value in headers)]
+    return b"\r\n".join(lines) + b"\r\n\r\n"
+
+
+def _truthful(headers: tuple[tuple[bytes, bytes], ...], body: bytes) -> tuple[tuple[bytes, bytes], ...]:
+    """Rename headers that describe the bytes on the wire but not the stored body.
+
+    HTTPX removes chunked framing and any compression before we see the body. A
+    reader that trusted those headers would try to decode the body again. The
+    prefix keeps the original value visible.
+    """
+    kept = []
+    for name, value in headers:
+        field = name.lower()
+        if (
+            field == b"transfer-encoding"
+            or (field == b"content-length" and value.strip() != str(len(body)).encode("ascii"))
+            or (field == b"content-encoding" and value.strip().lower() not in (b"", b"identity"))
+        ):
+            name = b"X-Crawler-" + name
+        kept.append((name, value))
+    return tuple(kept)
+
+
+def _record(kind: WarcRecordType, fetched: FetchRecord, block: bytes, content_type: str) -> WarcRecord:
+    record = WarcRecord()
+    record.init_headers(kind)
+    record.record_date = fetched.fetched_at
+    record.headers["WARC-Target-URI"] = fetched.final_url
+    record.headers["Content-Type"] = content_type
+    record.headers["WARC-Block-Digest"] = _digest(block)
+    record.set_bytes_content(block)
+    return record
+
+
+def _gzip_member(record: WarcRecord) -> bytes:
+    """Compress one record on its own, so it can be read without the rest of the file."""
+    output = io.BytesIO()
+    member = GzipWriter(output, compression_level=_GZIP_LEVEL)
+    record.write(member)
+    member.finish()
+    member.flush()
+    return output.getvalue()
+
+
+class RawPageWriter:
+    """Writes the WARC files of one process. Page jobs in several threads may share it.
+
+    Files are created on the first write and never reused by a later process.
+    directory is where they go. A file that has reached max_file_bytes gets no
+    more records.
+    """
+
+    def __init__(self, directory: Path, *, max_file_bytes: int = WARC_MAX_FILE_BYTES) -> None:
+        self._directory = directory
+        self._max_file_bytes = max_file_bytes
+        self._lock = threading.Lock()
+        self._file: io.FileIO | None = None
+
+    def write(self, fetched: FetchRecord, original: RawRecord | None) -> RawRecord | None:
+        """Store one 200 or 304 answer and return where it is, once it is safely on disk.
+
+        original is the page's newest full copy. A 304, or a 200 with the same
+        bytes, becomes a small revisit record that refers to it. Returns None for
+        a 304 whose original cannot be read, because nothing can be recorded about
+        its content. Raises OSError when the record could not be written.
+        """
+        assert fetched.exchange is not None, "only a received response can be stored"
+        not_modified = fetched.status_code == 304
+        payload_digest = _digest(fetched.body)
+        same_content = original is not None and (not_modified or payload_digest == original.payload_digest)
+        reference = self._reference(original) if original is not None and same_content else None
+        if not_modified and reference is None:
+            logger.warning("304 without a readable original: %s", original.warc_file if original else "none stored")
+            return None
+
+        head = _http_head(
+            fetched.exchange.status_line, _truthful(fetched.exchange.response_headers, fetched.body)
+        )
+        response_type = "application/http; msgtype=response"
+        if original is not None and reference is not None:
+            payload_digest = original.payload_digest
+            response = _record(WarcRecordType.revisit, fetched, head, response_type)
+            response.headers["WARC-Profile"] = _NOT_MODIFIED_PROFILE if not_modified else _IDENTICAL_PROFILE
+            for name, value in reference.items():
+                response.headers[name] = value
+        else:
+            response = _record(WarcRecordType.response, fetched, head + fetched.body, response_type)
+        response.headers["WARC-Payload-Digest"] = payload_digest
+
+        request = _record(
+            WarcRecordType.request, fetched,
+            _http_head(fetched.exchange.request_line, fetched.exchange.request_headers),
+            "application/http; msgtype=request",
+        )
+        request.headers["WARC-Concurrent-To"] = response.headers["WARC-Record-ID"]
+
+        # Compress before taking the lock, so jobs wait for each other only to append.
+        warc_file, offset, length = self._append(_gzip_member(response), _gzip_member(request))
+        return RawRecord(
+            warc_file=warc_file, warc_offset=offset, warc_length=length,
+            payload_digest=payload_digest, revisit=reference is not None,
+        )
+
+    def close(self) -> None:
+        """Finish the current file. A later write starts a new one."""
+        with self._lock:
+            self._close_file()
+
+    def _reference(self, original: RawRecord) -> dict[str, str] | None:
+        """Read what a revisit must say about its original, or None if it cannot be read."""
+        try:
+            with open(self._directory / original.warc_file, "rb") as file:
+                file.seek(original.warc_offset)
+                member = file.read(original.warc_length)
+            record = next(ArchiveIterator(io.BytesIO(member), parse_http=False), None)
+        except OSError:
+            return None
+        if (
+            record is None
+            or len(member) != original.warc_length
+            or record.headers.get("WARC-Payload-Digest") != original.payload_digest
+        ):
+            return None
+        return {
+            "WARC-Refers-To": record.headers["WARC-Record-ID"],
+            "WARC-Refers-To-Target-URI": record.headers["WARC-Target-URI"],
+            "WARC-Refers-To-Date": record.headers["WARC-Date"],
+        }
+
+    def _append(self, response: bytes, request: bytes) -> tuple[str, int, int]:
+        """Append both members, the request right after its response."""
+        with self._lock:
+            if self._file is not None and self._file.tell() >= self._max_file_bytes:
+                self._close_file()
+            file = self._file if self._file is not None else self._open_file()
+            offset = file.tell()
+            try:
+                for member in (response, request):
+                    # A full disk can also show up as a short write.
+                    if file.write(member) != len(member):
+                        raise OSError(f"Short write to {file.name}")
+                # The database commit that points here is durable, so this must be first.
+                os.fsync(file.fileno())
+            except BaseException:
+                self._drop_partial_write(file, offset)
+                raise
+            return Path(os.fsdecode(file.name)).name, offset, len(response)
+
+    def _open_file(self) -> io.FileIO:
+        self._directory.mkdir(parents=True, exist_ok=True)
+        started = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        name = f"drishti-{started}-{os.getpid()}-{uuid.uuid4().hex[:8]}.warc.gz"
+        # "x" fails if the file exists, so no process can append to another's file.
+        self._file = io.FileIO(str(self._directory / name), "x")
+        return self._file
+
+    def _drop_partial_write(self, file: io.FileIO, offset: int) -> None:
+        """Cut the file back to its last whole record, or stop using it."""
+        try:
+            file.truncate(offset)
+            file.seek(offset)
+        except OSError:
+            self._close_file()
+
+    def _close_file(self) -> None:
+        if self._file is not None:
+            file, self._file = self._file, None
+            file.close()

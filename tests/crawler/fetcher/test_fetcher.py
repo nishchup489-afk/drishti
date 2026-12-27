@@ -531,3 +531,26 @@ def test_security_rejects_other_path_on_same_host(monkeypatch, url):
     request = httpx.Request("GET", url)
     with pytest.raises(FetcherSecurityError):
         run(transport.handle_async_request(request))
+
+
+def test_exchange_keeps_what_was_sent_and_received(monkeypatch):
+    """Real httpcore parsing over a fake socket: chunked body, repeated and non-ASCII headers."""
+    wire = [b"HTTP/1.1 200 Very Fine\r\nContent-Type: text/html\r\nSet-Cookie: a=1\r\nX-Note: caf\xe9\r\n"
+            b"set-cookie: b=2\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"]
+    monkeypatch.setattr(httpcore, "AnyIOBackend", lambda: httpcore.AsyncMockBackend(wire))
+    result = run(fetch(url=URL + "?q=1"))
+
+    assert result.body == b"hello world"
+    assert result.exchange.status_line == b"HTTP/1.1 200 Very Fine"
+    assert result.exchange.response_headers == (
+        (b"Content-Type", b"text/html"), (b"Set-Cookie", b"a=1"), (b"X-Note", b"caf\xe9"),
+        (b"set-cookie", b"b=2"), (b"Transfer-Encoding", b"chunked"))
+    assert result.exchange.request_line == b"GET /docs?q=1 HTTP/1.1"
+    assert {(b"Host", b"example.com"), (b"Accept-Encoding", b"identity")} <= set(result.exchange.request_headers)
+
+
+def test_compressed_answer_to_an_identity_request_is_refused_before_storage(monkeypatch):
+    wire = [b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Encoding: gzip\r\nContent-Length: 4\r\n\r\n\x1f\x8b\x08\x00"]
+    monkeypatch.setattr(httpcore, "AnyIOBackend", lambda: httpcore.AsyncMockBackend(wire))
+    with pytest.raises(FetcherSecurityError):
+        run(fetch())

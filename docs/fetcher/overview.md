@@ -23,6 +23,8 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | --- | --- | --- | --- |
 | [ADR-0016](ADR-0016-bounded-hop-fetching.md) | decision | Stream bounded responses through a policy-approved single-hop transport | accepted |
 | [ADR-0058](ADR-0058-conditional-get-validators-on-the-target.md) | decision | Store HTTP validators on the crawl target and revalidate only its own URL | accepted |
+| [ADR-0059](ADR-0059-verify-unchanged-answers-with-full-downloads.md) | decision | Verify unchanged answers with a full download at least every 15 days | accepted |
+| [EXP-0012](EXP-0012-trust-in-304-answers.md) | experiment | How far a 304 answer can be trusted | done |
 | [INC-0010](INC-0010-transport-error-identity.md) | incident | Transport exceptions and shadowed policy errors broke classification | resolved |
 
 ## Decisions to record
@@ -38,3 +40,6 @@ The identified decisions for this feature are indexed above. Record new decision
 - Do not store validators from a response that was not parsed or that came from a redirect.
 - Clear the validators whenever stored documents are marked unavailable or must be parsed again.
 - Send validators on the first hop only.
+- Do not count a `304` as a full download.
+- Do not send validators for a page that has no stored raw copy.
+- Do not raise the 15-day limit without a live measurement that includes changed pages.

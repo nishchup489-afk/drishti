@@ -18,6 +18,8 @@ related:
 - ADR-0011
 - ADR-0016
 - ADR-0056
+- ADR-0059
+- EXP-0012
 ---
 
 # ADR-0058: Store HTTP validators on the crawl target and revalidate only its own URL
@@ -64,6 +66,7 @@ ETags are stored exactly as received, including quotes and `W/`. An empty or non
   - A parser or processor change does not reach unchanged pages. Clear both columns for the affected targets to force a full fetch.
   - A `304` does not refresh `document.last_seen_at`. `crawl_target.last_fetched_at` records the visit.
   - If a site changes only its `X-Robots-Tag` header and keeps its ETag, a `304` hides that change.
+  - A server that wrongly answers `304` hides a change for as long as it keeps doing so. [ADR-0059](ADR-0059-verify-unchanged-answers-with-full-downloads.md) limits this to 15 days.
 - What now depends on this decision: the 304 share in the crawler report.
 
 ## Invariants
@@ -81,7 +84,7 @@ ETags are stored exactly as received, including quotes and `W/`. An empty or non
 ## Evidence
 
 - Measured: a synthetic recrawl of 400 unchanged pages returned 400 `304` responses and 0 body bytes. The Phase 0 code downloaded 1,124,680 bytes for the same recrawl. See the [project log](../../0-project-log/M1/1.1/etag-and-last-modified.md).
-- Assumed: real sites will return a smaller share, because many send no validators or ignore them.
+- Measured: 56 of 96 pages on 10 real documentation sites answered `304`, and none of those answers was wrong. See [EXP-0012](EXP-0012-trust-in-304-answers.md) for its limits.
 - Tests: `tests/crawler/worker/test_postgres_pipeline.py`, `tests/crawler/fetcher/test_fetcher.py`, `tests/crawler/policy_and_politeness/test_policy_coordinator.py`
 
 ## Revisit when

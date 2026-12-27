@@ -41,7 +41,7 @@ The crawler report shows the share of revisits that returned `304`. [Metric defi
 | `304` responses | 0 | 400 (100%) |
 | Page body bytes | 1,124,680 | 0 |
 
-Every fake page has an ETag and the fake server always honours it, so 100% is the best case. Real sites will return less. The share on real sites has not been measured yet, and response headers are not counted.
+Every fake page has an ETag and the fake server always honours it, so 100% is the best case. Response headers are not counted. The next section has the share on real sites.
 
 ```powershell
 $env:BENCH_DATABASE_URL = "postgresql+asyncpg://.../drishti_test"
@@ -49,6 +49,12 @@ poetry run python tests/benchmarks/fake_web_load.py --recrawl --hosts 40 --pages
 ```
 
 The benchmark disables every source in the database it uses. Point it only at a disposable one.
+
+## Can the 304 be trusted?
+
+[EXP-0012](../../../docs/fetcher/EXP-0012-trust-in-304-answers.md) revisited 96 pages on 10 real documentation sites. 56 answered `304`, a full download confirmed every one, and the revisit used 81% fewer body bytes. No page changed during the 28 minutes of the test, so it does not show how these sites behave after an edit.
+
+On fake servers that wrongly answer `304`, the stored copy stayed outdated for up to 58.5 of 60 simulated days. [ADR-0059](../../../docs/fetcher/ADR-0059-verify-unchanged-answers-with-full-downloads.md) therefore requires a full download at least every 15 days. It was built with [checklist 1.2](../1.2/raw-page-storage.md).
 
 ## Migrations
 

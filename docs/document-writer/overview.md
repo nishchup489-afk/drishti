@@ -4,12 +4,13 @@ Area: crawler · Status: active
 
 ## Purpose
 
-Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Raw response HTML is not an archive in this design.
+Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk (ADR-0060).
 
 Reviewed against `facd333` on 2026-11-02. “Active” means implementation exists, not that it is integrated into every caller or production-verified.
 
 ## Code
 
+- [`crawler/writer/raw_pages.py`](../../crawler/writer/raw_pages.py)
 - [`crawler/src/crawler/writer`](../../../crawler/src/crawler/writer)
 - [`crawler/src/crawler/worker/jobs/utility.py`](../../../crawler/src/crawler/worker/jobs/utility.py)
 
@@ -26,6 +27,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | [ADR-0036](../../indexer/vocubulary/ADR-0036-vocabulary-maintenance-and-lock-boundary.md) | decision | Keep vocabulary maintenance transactional and rebuild it with a one-shot CLI | accepted |
 | [ADR-0050](ADR-0050-feed-records-never-replace-fetched-pages.md) | decision | A feed or API record never replaces a fetched page, and only a page can remove or revive one | superseded |
 | [ADR-0052](ADR-0052-acquisition-provenance-and-content-quality.md) | decision | Preserve first acquisition ownership and reject poorer replacement content | accepted |
+| [ADR-0060](ADR-0060-raw-responses-in-warc-files.md) | decision | Keep the original response of every parsed page in local WARC files | accepted |
 | [INC-0037](INC-0037-thin-pages-and-competing-sources-replaced-content.md) | incident | Thin pages and competing sources replaced richer content and ownership | resolved |
 
 ## Decisions to record
@@ -41,7 +43,13 @@ The identified decisions for this feature are indexed above. Record new decision
 - The indexer removes index rows and queues vocabulary deltas in its index transaction; the crawler only marks stored content unavailable (ADR-0043, ADR-0052).
 - Selected page content can reset `is_available`, `unavailable_at`, `unavailable_http_status`; a rejected competing page or a feed/API record cannot revive it (ADR-0052).
 - A feed or API record must not replace a fetched page (ADR-0050).
-- Do not add raw-body persistence without retention, size and replay contracts.
+- Do not store bodies in PostgreSQL (ADR-0021, ADR-0060).
+- Do not store a page whose original could not be written.
+- Do not delete or overwrite a page's newest original.
+- Do not write a WARC record inside a transaction or inside the replayable finalize.
+- Do not append to a WARC file that another process created.
+- Do not log header values or bodies, and do not publish `data/warc/`. The files can hold cookies.
+- Do not store a header that claims an encoding or length the stored body does not have.
 - Keep removal and revival semantics covered by persistence tests.
 - Fix incremental correctness before recounting and resuming writers.
 - Do not reintroduce a permanent vocabulary worker without an ADR.

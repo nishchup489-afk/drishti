@@ -121,11 +121,11 @@ The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 - **Done when:** on a recrawl of unchanged pages, a measurable share returns 304, and bytes downloaded drop against the Phase 0 baseline.
 
 ### 1.2 Raw page storage (WARC)
-- [ ] Add `warcio` (or equivalent) as a dependency
-- [ ] Write each fetch as a WARC `response` record with the request, headers, body and timing
-- [ ] Write a WARC `revisit` record for 304s and unchanged content
-- [ ] Rotate WARC files by size (e.g. 1 GB) and gzip them
-- [ ] Store a pointer on the attempt or version row: `warc_file`, `warc_offset`, `warc_length`
+- [x] Add `warcio` (or equivalent) as a dependency
+- [x] Write each fetch as a WARC `response` record with the request, headers, body and timing
+- [x] Write a WARC `revisit` record for 304s and unchanged content
+- [x] Rotate WARC files by size (e.g. 1 GB) and gzip them
+- [x] Store a pointer on the attempt or version row: `warc_file`, `warc_offset`, `warc_length`
 - [ ] Storage target behind an interface: local filesystem first, S3-compatible second
 - [ ] Retention setting (keep raw for N days or N versions)
 - [ ] CLI to read one record back by URL + timestamp

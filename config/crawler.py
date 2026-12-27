@@ -1,8 +1,18 @@
 from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
 from types import MappingProxyType
 
 
 DEFAULT_USER_AGENT = "DevelopersEyeBot"
+
+# Raw responses go here, next to the config package, whatever the working directory is.
+WARC_DIRECTORY = Path(__file__).resolve().parents[1] / "data" / "warc"
+# A worker starts a new WARC file once its current one has reached this size.
+WARC_MAX_FILE_BYTES = 1_000_000_000
+
+# A 304 is trusted until the last full download is this old (ADR-0059).
+FULL_DOWNLOAD_PERIOD = timedelta(days=15)
 
 
 """

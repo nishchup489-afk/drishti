@@ -21,7 +21,7 @@ from db.models.source import Source
 from db.schemas.crawler_frontier import CrawlTargetCreate, CrawlTargetRead
 from crawler.worker.monitoring import build_monitor, inspect_document
 from crawler.frontier.repository import enqueue_targets
-from crawler.policy_and_politeness.policy_coordinator import FetchResult, PolicyCoordinator
+from crawler.policy_and_politeness.policy_coordinator import PolicyCoordinator
 from crawler.policy_and_politeness.politeness_policy import PolitenessManager
 from crawler.policy_and_politeness.robots_policy import RobotsDecision
 from crawler.scheduler.repository import claim_targets, recover_expired_leases
@@ -39,7 +39,7 @@ from sqlalchemy import text
 
 import crawler.policy_and_politeness.policy_coordinator as policy_module
 
-from crawler.fetcher.schemas import OneHopResponse
+from tests.http_doubles import fetch_result, one_hop_response
 from crawler.policy_and_politeness.robots_policy import RobotsPolicyResult
 from crawler.policy_and_politeness.shared_politeness import SharedPolitenessManager
 
@@ -73,12 +73,12 @@ def test_http_429_retry_after_persists_and_delays_reclaim(monkeypatch):
             self.calls.append(url)
 
             if len(self.calls) == 1:
-                return OneHopResponse(
+                return one_hop_response(
                     429,
                     {"Retry-After": str(retry_after_seconds)},
                 )
 
-            return OneHopResponse(
+            return one_hop_response(
                 200,
                 {"Content-Type": "text/html"},
                 html,
@@ -316,7 +316,7 @@ def test_structured_resources_commit_documents_targets_and_attempts(monkeypatch,
         "api": json.dumps({"items": [{"url": "https://example.com/docs/imported", "title": "Python guide", "body": "Useful Python programming documentation."}], "next": "https://example.com/endpoint?page=2"}).encode(),
     }
     async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
-        return FetchResult(RobotsDecision.ALLOW, "Fetched", url, url, status_code=200,
+        return fetch_result(RobotsDecision.ALLOW, "Fetched", url, url, status_code=200,
             headers={"content-type": "application/json" if kind == "api" else "application/xml"}, body=bodies[kind])
     monkeypatch.setattr(PolicyCoordinator, "fetch", fetch)
     async def run():
@@ -355,7 +355,7 @@ def install_fetch(monkeypatch, statuses=None):
     async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         status = next(statuses) if statuses else 200
         html = f'<html><head><title>Python {url}</title></head><body><main>Useful Python documentation with code examples.</main><a href="/linked/a">A</a><a href="/linked/b">B</a><a href="/linked/c">C</a><a href="/linked/d">D</a></body></html>'
-        return FetchResult(RobotsDecision.ALLOW, f'Fetched HTTP {status}', url, url,
+        return fetch_result(RobotsDecision.ALLOW, f'Fetched HTTP {status}', url, url,
             status_code=status, headers={'content-type': 'text/html'}, body=html.encode() if status == 200 else b'')
     monkeypatch.setattr(PolicyCoordinator, 'fetch', fetch)
 
@@ -374,7 +374,7 @@ def test_concurrent_claims_atomic_writes_and_shared_source_budget(monkeypatch):
             async with factory() as session:
                 assert await session.scalar(select(func.count(CrawlTarget.id)).where(CrawlTarget.source_id == source_id)) == 7
                 assert await session.scalar(select(func.count(Document.id)).where(Document.source_id == source_id)) == 4
-                assert await session.scalar(select(func.count(CrawlAttempt.id)).join(CrawlTarget).where(
+                assert await session.scalar(select(func.count(CrawlAttempt.id)).join(CrawlTarget, CrawlTarget.id == CrawlAttempt.crawl_target_id).where(
                     CrawlTarget.source_id == source_id, CrawlAttempt.finished_at.is_(None))) == 0
                 monitor = await build_monitor(session, source_id=source_id)
                 assert monitor['summary']['attempted'] == monitor['summary']['persisted'] == 4
@@ -514,7 +514,7 @@ def test_sitemap_past_link_limit_queues_every_url_and_rerun_adds_nothing(monkeyp
     body = b"<urlset>" + entries + b"</urlset>"
 
     async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
-        return FetchResult(RobotsDecision.ALLOW, 'Fetched', url, url, status_code=200,
+        return fetch_result(RobotsDecision.ALLOW, 'Fetched', url, url, status_code=200,
             headers={'content-type': 'application/xml'}, body=body)
     monkeypatch.setattr(PolicyCoordinator, 'fetch', fetch)
 
@@ -621,7 +621,7 @@ def test_nested_sitemap_children_are_scoped_and_idempotent(monkeypatch):
 
     async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         assert url in documents, f"Unexpected sitemap fetch: {url}"
-        return FetchResult(
+        return fetch_result(
             RobotsDecision.ALLOW, "Fetched", url, url,
             status_code=200, headers={"content-type": "application/xml"},
             body=documents[url],
@@ -709,7 +709,7 @@ def test_nested_sitemap_depth_limit_rejects_grandchild(monkeypatch):
 
     async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         assert url in responses, f"Unexpected fetch beyond sitemap depth limit: {url}"
-        return FetchResult(
+        return fetch_result(
             RobotsDecision.ALLOW, "Fetched", url, url,
             status_code=200, headers={"content-type": "application/xml"},
             body=responses[url],
@@ -769,7 +769,7 @@ def test_sitemap_overflow_replay_after_partial_commit(monkeypatch):
 
     async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         assert url == root
-        return FetchResult(
+        return fetch_result(
             RobotsDecision.ALLOW, "Fetched", url, url,
             status_code=200, headers={"content-type": "application/xml"},
             body=xml,
@@ -873,7 +873,7 @@ def serve(monkeypatch, responses):
     """responses maps a URL to (status, content type, body) or adds headers as a fourth item."""
     async def fetch(self, session, url, *, if_none_match=None, if_modified_since=None):
         status, content_type, body, *rest = responses[url]
-        return FetchResult(RobotsDecision.ALLOW, f'Fetched HTTP {status}', url, url, status_code=status,
+        return fetch_result(RobotsDecision.ALLOW, f'Fetched HTTP {status}', url, url, status_code=status,
             headers={'content-type': content_type, **(rest[0] if rest else {})}, body=body)
     monkeypatch.setattr(PolicyCoordinator, 'fetch', fetch)
 
@@ -969,7 +969,7 @@ def test_304_revisit_skips_parsing_and_keeps_document(monkeypatch, validators, c
             async with factory() as session:
                 before = (await build_report(session, days=1))["attempts"]
             first, second = await _recrawl(monkeypatch, factory, source_id, url, [
-                OneHopResponse(200, {**HTML, **validators}, _page()), OneHopResponse(304, {}),
+                one_hop_response(200, {**HTML, **validators}, _page()), one_hop_response(304, {}),
             ])
             async with factory() as session:
                 report = await build_report(session, days=1)
@@ -1008,7 +1008,7 @@ def test_identical_200_falls_back_to_content_hash(monkeypatch, validators, condi
     async def run():
         async with database() as (factory, source_id):
             url = f"https://example.com/docs/{uuid4().hex}"
-            page = OneHopResponse(200, {**HTML, **validators}, _page())
+            page = one_hop_response(200, {**HTML, **validators}, _page())
             _, (sent, result, attempt, _) = await _recrawl(monkeypatch, factory, source_id, url, [page, page])
             assert sent == [conditions]
             assert result.outcome == "success" and attempt.bytes_received == len(page.body)
@@ -1023,11 +1023,11 @@ def test_changed_etag_updates_document_and_validators(monkeypatch):
         async with database() as (factory, source_id):
             url = f"https://example.com/docs/{uuid4().hex}"
             crawls = await _recrawl(monkeypatch, factory, source_id, url, [
-                OneHopResponse(200, {**HTML, "etag": ETAG, "last-modified": MODIFIED}, _page()),
+                one_hop_response(200, {**HTML, "etag": ETAG, "last-modified": MODIFIED}, _page()),
                 # The new version has no date, so the old one must not survive.
-                OneHopResponse(200, {**HTML, "etag": '"v2"'}, _page().replace(b"generators", b"iterators")),
-                OneHopResponse(304, {"etag": '"v3"'}),
-                OneHopResponse(304, {}),
+                one_hop_response(200, {**HTML, "etag": '"v2"'}, _page().replace(b"generators", b"iterators")),
+                one_hop_response(304, {"etag": '"v3"'}),
+                one_hop_response(304, {}),
             ])
             assert [sent for sent, *_ in crawls] == [
                 [(None, None)], [(ETAG, MODIFIED)], [('"v2"', None)], [('"v3"', None)]]
@@ -1045,7 +1045,7 @@ def test_unusable_validators_are_not_stored(monkeypatch, headers):
     async def run():
         async with database() as (factory, source_id):
             url = f"https://example.com/docs/{uuid4().hex}"
-            page = OneHopResponse(200, {**HTML, **headers}, _page())
+            page = one_hop_response(200, {**HTML, **headers}, _page())
             (*_, target), (sent, *_) = await _recrawl(monkeypatch, factory, source_id, url, [page, page])
             assert (target.etag, target.last_modified_at) == (None, None)
             assert sent == [(None, None)]
@@ -1057,7 +1057,7 @@ def test_last_modified_without_a_zone_is_utc(monkeypatch):
     async def run():
         async with database() as (factory, source_id):
             url = f"https://example.com/docs/{uuid4().hex}"
-            page = OneHopResponse(200, {**HTML, "last-modified": "Wed, 21 Oct 2015 07:28:00 -0000"}, _page())
+            page = one_hop_response(200, {**HTML, "last-modified": "Wed, 21 Oct 2015 07:28:00 -0000"}, _page())
             (*_, target), = await _recrawl(monkeypatch, factory, source_id, url, [page])
             assert target.last_modified_at == MODIFIED_AT
 
@@ -1068,8 +1068,8 @@ def test_validators_from_a_redirect_target_are_not_stored(monkeypatch):
     async def run():
         async with database() as (factory, source_id):
             url = f"https://example.com/docs/{uuid4().hex}"
-            page = OneHopResponse(200, {**HTML, "etag": ETAG}, _page())
-            moved = [OneHopResponse(302, {"location": "/docs/moved"}), page]
+            page = one_hop_response(200, {**HTML, "etag": ETAG}, _page())
+            moved = [one_hop_response(302, {"location": "/docs/moved"}), page]
             crawls = await _recrawl(monkeypatch, factory, source_id, url, [page, moved, moved])
             assert [sent for sent, *_ in crawls] == [
                 [(None, None)], [(ETAG, None), (None, None)], [(None, None), (None, None)]]
@@ -1083,9 +1083,9 @@ def test_page_that_returns_unchanged_after_going_missing_is_available_again(monk
     async def run():
         async with database() as (factory, source_id):
             url = f"https://example.com/docs/{uuid4().hex}"
-            page = OneHopResponse(200, {**HTML, "etag": ETAG}, _page())
+            page = one_hop_response(200, {**HTML, "etag": ETAG}, _page())
             *_, (sent, _, _, _) = await _recrawl(
-                monkeypatch, factory, source_id, url, [page, OneHopResponse(missing, {"etag": ETAG}), page])
+                monkeypatch, factory, source_id, url, [page, one_hop_response(missing, {"etag": ETAG}), page])
             # With the old ETag this request would get a 304 and the page would stay unavailable.
             assert sent == [(None, None)]
             async with factory() as session:

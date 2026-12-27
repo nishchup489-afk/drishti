@@ -26,9 +26,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db.core.session import SessionFactory
+from db.models.crawl_attempt import CrawlAttempt
 from db.models.crawler_frontier import CrawlTarget
 from db.models.source import Source
 from db.schemas.crawler_frontier import CrawlTargetCreate
+from config.crawler import FULL_DOWNLOAD_PERIOD, WARC_DIRECTORY
 from config.fetcher import ALLOWED_MEDIA_TYPES, FetcherConfig
 from crawler.fetcher.fetch import HTTPXHopFetcher
 from crawler.fetcher.schemas import OneHopFetcher
@@ -44,14 +46,18 @@ from crawler.policy_and_politeness.politeness_policy import PolitenessManager
 from crawler.policy_and_politeness.robots_policy import RobotsDecision
 from crawler.processing.processing import process
 from crawler.processing.schemas import ProcessingResult
-from crawler.records import FetchRecord
+from crawler.records import FetchRecord, RawRecord
 from crawler.worker.jobs.utility import _create_discovered_targets, _finalize
 from crawler.worker.jobs.resources import plan_response, parse_resource
 from crawler.writer.attempts import start_attempt
+from crawler.writer.raw_pages import RawPageWriter
 from crawler.worker.telemetry import checkpoint, checkpoint_batch, event, pending_event  # noqa: F401 (tests patch jobs.checkpoint)
 from crawler.worker.recovery import recover_failed_claim
 
 logger = logging.getLogger(__name__)
+
+# One writer per process. It creates no file until the first page is stored.
+_raw_writer = RawPageWriter(WARC_DIRECTORY)
 
 
 class ShortTransactions:
@@ -154,11 +160,14 @@ async def process_job(
     session_factory: async_sessionmaker[AsyncSession] = SessionFactory,
     fetcher: OneHopFetcher | None = None,
     max_links: int = 1_000,
+    raw_writer: RawPageWriter | None = None,
 ) -> JobResult:
     """Execute ONE target claimed and committed by runner.py.
 
     Runner must share one PolitenessManager across its concurrently running
     jobs. It must NEVER share an AsyncSession across concurrent jobs.
+    raw_writer stores the original responses; the default one is shared by all
+    jobs of this process and writes under data/warc.
 
     Exceptions during fetching/parsing/processing become retryable attempts.
     DB failures propagate to runner; transaction rollback + lease recovery
@@ -180,13 +189,18 @@ async def process_job(
         async with session.begin():
             # The lock and the database clock come back in one round trip.
             locked = (await session.execute(
-                select(CrawlTarget, func.clock_timestamp())
+                select(
+                    CrawlTarget, func.clock_timestamp(),
+                    CrawlAttempt.warc_file, CrawlAttempt.warc_offset,
+                    CrawlAttempt.warc_length, CrawlAttempt.payload_digest,
+                )
+                .outerjoin(CrawlAttempt, CrawlAttempt.id == CrawlTarget.raw_attempt_id)
                 .where(CrawlTarget.id == target_id)
                 .with_for_update(of=CrawlTarget)
             )).one_or_none()
-            current, db_now = locked if locked is not None else (None, None)
+            current, db_now, *pointer = locked if locked is not None else (None, None)
             if (
-                current is None or current.state != "leased"
+                current is None or db_now is None or current.state != "leased"
                 or current.source_id != source_id
                 or current.lease_until != lease or lease <= db_now
             ):
@@ -203,13 +217,24 @@ async def process_job(
             url = current.fetch_url
             # A completed earlier fetch makes this a revisit (the 304-share metric).
             revisit = current.last_fetched_at is not None
-            if_none_match = current.etag
+            warc_file, warc_offset, warc_length, payload_digest = pointer
+            original = RawRecord.model_validate({
+                "warc_file": warc_file, "warc_offset": warc_offset,
+                "warc_length": warc_length, "payload_digest": payload_digest,
+            }) if warc_file is not None else None
+            # A server can answer 304 for years by mistake, so a 304 is accepted
+            # only for a page we still hold and downloaded recently (ADR-0059).
+            trust_304 = (
+                original is not None and current.last_full_fetch_at is not None
+                and db_now - current.last_full_fetch_at < FULL_DOWNLOAD_PERIOD
+            )
+            if_none_match = current.etag if trust_304 else None
             if_modified_since = (
                 format_datetime(
                     current.last_modified_at.astimezone(timezone.utc),
                     usegmt=True,
                 )
-                if current.last_modified_at is not None
+                if trust_304 and current.last_modified_at is not None
                 else None
             )
             kind = current.kind
@@ -241,6 +266,7 @@ async def process_job(
     stage = "fetch"
     pending_parse = None
     fetched: FetchRecord | None = None
+    raw: RawRecord | None = None
 
     if type(discover_sitemaps) is not bool or type(follow_entry_links) is not bool:
         action, message = "disable", "discover_sitemaps and follow_entry_links must be booleans"
@@ -333,6 +359,11 @@ async def process_job(
                     scope=scope,
                     target_kind=kind,
                 )
+            if response_plan.parseable or http_status == 304:
+                # Outside any transaction, so a replayed finalize cannot write it twice.
+                stage = "store"
+                raw = await asyncio.to_thread((raw_writer or _raw_writer).write, fetched, original)
+            if parsed is not None and processed is not None:
                 if len(new_targets) > max_links:
                     new_targets, overflow = new_targets[:max_links], new_targets[max_links:]
                     measurements["links_overflow_enqueued"] = await _enqueue_overflow(
@@ -350,14 +381,14 @@ async def process_job(
             logger.exception("Crawl pipeline failed: target_id=%s", target_id)
             action, outcome = "retry", "failed"
             message = f"{type(exc).__name__}: {exc}"[:1000]
-            measurements["error_category"] = stage
+            measurements["error_category"] = "persistence" if stage == "store" else stage
             # Held success events are written with the failure, in order.
             if pending_parse is not None:
                 pending.append(pending_event("PARSE", "success", pending_parse))
             pending.append(pending_event(stage.upper(), "failed", {"error": message}))
             await checkpoint_batch(session_factory, attempt_id, pending, measurements)
             pending = []
-            parsed, processed, new_targets = None, None, []
+            parsed, processed, new_targets, raw = None, None, [], None
 
     async def finalize_once() -> JobResult:
         return await _finalize(
@@ -383,6 +414,7 @@ async def process_job(
         events=tuple(pending),
         response_headers=fetched.headers if fetched else None,
         redirected=fetched is not None and len(fetched.redirect_chain) > 1,
+        raw=raw,
         )
 
     try:

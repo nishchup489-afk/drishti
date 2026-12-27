@@ -10,6 +10,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from crawler.records import HttpExchange
+
 
 @dataclass(frozen=True, slots=True)
 class OneHopResponse:
@@ -18,6 +20,7 @@ class OneHopResponse:
     status_code: int
     headers: Mapping[str, str]
     body: bytes = b""
+    exchange: HttpExchange | None = None
 
 
 class OneHopFetcher(Protocol):

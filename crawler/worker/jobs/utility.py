@@ -22,7 +22,7 @@ from crawler.policy_and_politeness.host_policy import is_allowed_host
 from crawler.policy_and_politeness.robots_policy import USER_AGENT
 from crawler.processing.normalize.normalize import normalize_document
 from crawler.processing.schemas import ProcessingResult, SkipReason
-from crawler.records import Change, Version
+from crawler.records import Change, RawRecord, Version
 from crawler.scheduler.priority import calculate_priority
 from crawler.scheduler.repository import complete_target, fail_target
 from crawler.worker.jobs.schemas import JobOutcome, JobResult, TargetAction
@@ -373,11 +373,13 @@ def _next_validators(
 
 
 async def _transition_target(session, *, action, target_id, expected_lease_until, interval_seconds,
-                             retry_after_seconds, validator_updates=None):
+                             retry_after_seconds, validator_updates=None,
+                             original_attempt_id=None, full_download=None):
     if action == "complete":
         transitioned = await complete_target(
             session, target_id, expected_lease_until, interval_seconds,
             validator_updates=validator_updates,
+            original_attempt_id=original_attempt_id, full_download=full_download,
         )
     elif action == "retry":
         transitioned = await fail_target(
@@ -437,6 +439,7 @@ async def _finalize(
     events: tuple = (),
     response_headers: Mapping[str, str] | None = None,
     redirected: bool = False,
+    raw: RawRecord | None = None,
 ) -> JobResult:
     """Atomically transition the target and persist all related job output.
 
@@ -505,17 +508,26 @@ async def _finalize(
                 )
 
             # The target is row-locked. Validate/transition it before the writes.
-            validator_updates = None
+            validator_updates = refers_to_id = None
             if action == "complete" and row is not None:
                 validator_updates = _next_validators(
                     http_status, response_headers or {}, parsed=processed is not None,
                     redirected=redirected, stored=(row.etag, row.last_modified_at),
                 )
+                if raw is not None and raw.revisit:
+                    refers_to_id = row.raw_attempt_id
+            if http_status == 304:
+                # Without a readable original, the next visit must download the page.
+                full_download = None if raw is not None else False
+            else:
+                full_download = True if raw is not None else None
             transitioned = await _transition_target(
                 session, action=action, target_id=target_id,
                 expected_lease_until=expected_lease_until, interval_seconds=interval_seconds,
                 retry_after_seconds=retry_after_seconds,
-                validator_updates=validator_updates)
+                validator_updates=validator_updates,
+                original_attempt_id=attempt_id if raw is not None and not raw.revisit else None,
+                full_download=full_download)
 
             if not transitioned:
                 measurements.update(result="stale", reason="Lease expired before target transition")
@@ -566,6 +578,7 @@ async def _finalize(
                 bytes_received=body_bytes,
                 error_message=message if outcome not in {"success", "not_modified"} else None,
                 telemetry=measurements,
+                raw=raw if action == "complete" else None, raw_refers_to_id=refers_to_id,
             )
             if not done:
                 raise RuntimeError(f"Attempt {attempt_id} missing or already finished")

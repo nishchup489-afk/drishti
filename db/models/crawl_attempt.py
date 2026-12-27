@@ -50,6 +50,10 @@ class CrawlAttempt(Base):
             "finished_at IS NULL OR finished_at >= started_at",
             name="ck_crawl_attempt_time",
         ),
+        CheckConstraint(
+            "num_nulls(warc_file, warc_offset, warc_length) IN (0, 3)",
+            name="ck_crawl_attempt_warc_pointer",
+        ),
         Index(
             "ix_crawl_attempt_target_started",
             "crawl_target_id",
@@ -105,5 +109,20 @@ class CrawlAttempt(Base):
     # Response body size in bytes
     bytes_received: Mapped[int | None] = mapped_column(
         BigInteger,
+        nullable=True,
+    )
+
+    # WARC record of this visit: file name in the WARC folder, first byte, byte count
+    warc_file: Mapped[str | None] = mapped_column(Text, nullable=True)
+    warc_offset: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    warc_length: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    # Digest of the page body, "sha256:<base32>"; a revisit repeats its original's
+    payload_digest: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Set on a revisit record: the attempt that stored the original it refers to
+    warc_refers_to_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("crawl_attempt.id", name="fk_crawl_attempt_warc_refers_to"),
         nullable=True,
     )
