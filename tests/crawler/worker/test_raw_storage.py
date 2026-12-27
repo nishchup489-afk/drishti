@@ -2,6 +2,7 @@
 
 Needs TEST_DATABASE_URL: a migrated, dedicated database with "test" in its name.
 """
+import asyncio
 import os
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -13,9 +14,12 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
+import typer.testing
 from warcio.archiveiterator import ArchiveIterator
 
 import crawler.policy_and_politeness.policy_coordinator as policy_module
+from crawler import monitor
 from crawler.frontier.repository import enqueue_targets
 from crawler.policy_and_politeness.politeness_policy import PolitenessManager
 from crawler.policy_and_politeness.robots_policy import RobotsDecision, RobotsPolicyResult
@@ -79,6 +83,10 @@ class Site:
     async def set_target(self, **values):
         async with self.factory() as session, session.begin():
             await session.execute(update(CrawlTarget).where(CrawlTarget.fetch_url == self.url).values(**values))
+
+    async def set_attempt(self, attempt, **values):
+        async with self.factory() as session, session.begin():
+            await session.execute(update(CrawlAttempt).where(CrawlAttempt.id == attempt.id).values(**values))
 
     def damage(self, attempt):
         """Change one byte of the record's checksum, and nothing else in the file."""
@@ -343,3 +351,155 @@ async def test_exact_end_of_the_period(monkeypatch, tmp_path, age, sent):
     monkeypatch.setattr(jobs, "start_attempt", AsyncMock(return_value=1))
     await jobs.process_job(target, politeness_manager=object(), session_factory=Session, raw_writer=writer)
     assert fetch.call_args.kwargs["if_none_match"] == sent
+
+
+@pytest_asyncio.fixture
+async def show(site, monkeypatch):
+    """Run `drishti raw show` on the test database and the site's WARC folder."""
+    engine = create_async_engine(os.environ["TEST_DATABASE_URL"], poolclass=NullPool)
+    monkeypatch.setattr(monitor, "engine", engine)
+    monkeypatch.setattr(monitor, "SessionFactory", async_sessionmaker(engine, expire_on_commit=False))
+    monkeypatch.setattr(monitor, "WARC_DIRECTORY", site.directory)
+
+    async def run(*options, url=site.url):
+        # The command starts its own event loop, which needs a thread of its own.
+        return await asyncio.to_thread(typer.testing.CliRunner().invoke, monitor.app, ["raw", "show", url, *options])
+
+    return run
+
+
+def utc(moment):
+    return moment.astimezone(timezone.utc).isoformat()
+
+
+async def test_show_prints_only_the_body_to_stdout(site, show):
+    body = page(build="\r\n\x00\x1b[2J") + b"\xff\r\n"
+    _, attempt, _ = await site.crawl(ok(body, [("Content-Type", "text/html"), ("Set-Cookie", "a=1"),
+                                               ("Set-Cookie", "b=\x1b[2J")]))
+    # The frontier's normalization ignores the host's case, the default port and the fragment.
+    result = await show(url=site.url.replace("example.com", "EXAMPLE.com:443") + "#part")
+    assert result.exit_code == 0 and result.stdout_bytes == body
+    assert f"attempt {attempt.id}" in result.stderr and "bytes from this visit" in result.stderr
+    assert "Set-Cookie: a=1\nSet-Cookie: b=\\x1b[2J\n" in result.stderr and "\x1b" not in result.stderr
+
+
+async def test_show_output_saves_the_exact_body_to_a_new_file_only(site, show, tmp_path):
+    await site.crawl(ok(page(build="\r\n")))
+    file = tmp_path / "page.html"
+    result = await show("--output", str(file))
+    assert result.exit_code == 0 and result.stdout_bytes == b"" and file.read_bytes() == page(build="\r\n")
+    file.write_bytes(b"mine")
+    result = await show("--output", str(file))
+    assert result.exit_code == 1 and "Cannot write" in result.stderr and file.read_bytes() == b"mine"
+
+
+async def test_show_escapes_control_characters_on_a_terminal(site, show, monkeypatch):
+    await site.crawl(ok("<p>caf\u00e9\ttab\u00a0\r\nred\x1b[31m\x9b2J\u202e\r\x07</p>".encode() + b"\xff"))
+    monkeypatch.setattr(typer.testing._NamedTextIOWrapper, "isatty", lambda self: True, raising=False)
+    result = await show()
+    assert result.stdout_bytes.decode().replace("\r\n", "\n") == (
+        "<p>caf\u00e9\ttab\u00a0\nred\\x1b[31m\\x9b2J\\u202e\\r\\x07</p>\\xff\n")
+
+
+@pytest.mark.parametrize("second", [NOT_MODIFIED, ok()], ids=["304", "identical-200"])
+async def test_show_follows_a_revisit_and_names_the_visit_with_the_body(site, show, second):
+    _, original, _ = await site.crawl(ok())
+    _, attempt, _ = await site.crawl(second)
+    result = await show()
+    assert result.exit_code == 0 and result.stdout_bytes == page()
+    assert f"(attempt {attempt.id})" in result.stderr
+    assert f"(attempt {original.id}); the page had not changed" in result.stderr
+
+
+async def test_show_at_selects_the_newest_visit_up_to_that_time(site, show):
+    days = [datetime(2026, 1, day, 12, tzinfo=timezone.utc) for day in (1, 3)]
+    for number, day in enumerate(days):
+        _, attempt, _ = await site.crawl(ok(page(build=str(number))))
+        await site.set_attempt(attempt, started_at=day)
+    for at, build in (
+        ("2026-01-01", "0"), ("2026-01-02", "0"), ("2026-01-03T11:59:59", "0"), ("2026-01-03T12:00:00Z", "1"),
+        ("2026-01-03T12:30:00+01:00", "0"), ("2026-01-03", "1"),
+    ):
+        assert (await show("--at", at)).stdout_bytes == page(build=build), at
+    result = await show("--at", "2025-12-31")
+    assert result.exit_code == 1 and result.stdout_bytes == b""
+    assert "No visit at or before that time. The first one was at 2026-01-01T12:00:00Z" in result.stderr
+
+
+async def test_show_explains_a_visit_without_a_copy(site, show):
+    result = await show()
+    assert result.exit_code == 1 and "queued but was never visited" in result.stderr
+    result = await show(url=site.url + "/unknown")
+    assert result.exit_code == 1 and "does not know this URL" in result.stderr
+
+    _, failed, _ = await site.crawl(one_hop_response(500, {}))
+    result = await show()
+    assert result.exit_code == 1 and "HTTP 500) has no stored copy. No earlier visit" in result.stderr
+
+    _, stored, _ = await site.crawl(ok())
+    await site.crawl(one_hop_response(500, {}))
+    result = await show()
+    hint = result.stderr.split("Try --at ")[1].strip()
+    assert result.exit_code == 1 and datetime.fromisoformat(hint) == stored.started_at
+    assert (await show("--at", hint)).stdout_bytes == page()
+
+
+@pytest.mark.parametrize(("arguments", "message"), [
+    (["--at", "yesterday"], "Use a date like"), (["--at", "0001-01-01T00:00:00+10:00"], "Use a date like"),
+])
+async def test_show_rejects_an_unclear_time(show, arguments, message):
+    result = await show(*arguments)
+    assert result.exit_code == 2 and message in result.stderr
+
+
+async def test_show_rejects_a_malformed_url(show):
+    result = await show(url="ftp://example.com/docs")
+    assert result.exit_code == 2 and "Only HTTP and HTTPS" in result.stderr
+
+
+async def test_show_never_prints_a_damaged_page_but_still_reads_its_neighbour(site, show):
+    _, first, _ = await site.crawl(ok())
+    _, second, _ = await site.crawl(ok(page(build="2")))
+    assert first.warc_file == second.warc_file
+    site.writer.close()
+    site.damage(first)
+    result = await show("--at", utc(first.started_at))
+    assert result.exit_code == 1 and result.stdout_bytes == b"" and "is damaged" in result.stderr
+    assert (await show()).stdout_bytes == page(build="2")
+
+
+async def test_show_refuses_the_record_of_another_visit_with_the_same_body(site, show):
+    _, first, _ = await site.crawl(ok())
+    await site.set_target(raw_attempt_id=None)
+    _, second, _ = await site.crawl(ok())
+    assert first.payload_digest == second.payload_digest and second.warc_refers_to_id is None
+    await site.set_attempt(second, warc_offset=first.warc_offset, warc_length=first.warc_length)
+    result = await show()
+    assert result.exit_code == 1 and result.stdout_bytes == b"" and "record of another visit" in result.stderr
+
+
+async def test_show_refuses_an_original_with_another_body_than_the_revisit(site, show):
+    _, first, _ = await site.crawl(ok())
+    _, second, _ = await site.crawl(ok(page(build="2")))
+    _, revisit, _ = await site.crawl(NOT_MODIFIED)
+    assert revisit.warc_refers_to_id == second.id
+    await site.set_attempt(revisit, warc_refers_to_id=first.id)
+    result = await show()
+    assert result.exit_code == 1 and result.stdout_bytes == b"" and "another record" in result.stderr
+
+
+async def test_show_reports_a_revisit_whose_original_was_deleted(site, show):
+    _, original, _ = await site.crawl(ok())
+    await site.crawl(NOT_MODIFIED)
+    await site.set_attempt(original, warc_file=None, warc_offset=None, warc_length=None)
+    result = await show()
+    assert result.exit_code == 1 and "no longer stored" in result.stderr
+
+
+async def test_show_reports_a_database_error(show, monkeypatch):
+    def refuse():
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(monitor, "SessionFactory", refuse)
+    result = await show()
+    assert result.exit_code == 1 and "Database read failed" in result.stderr
