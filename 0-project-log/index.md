@@ -51,6 +51,7 @@ to refresh this index as Markdown pages change.
 - [Parse HTML, sitemap, feed and JSON resources into explicit shared contracts](../docs/parser/ADR-0018-bounded-format-adapters.md)
 - [Later or bot-specific robots metadata restrictions were ignored](../docs/parser/INC-0012-robots-metadata-union.md)
 - [HTML and structured resource parsing](../docs/parser/overview.md)
+- [Drishti documentation](../docs/README.md)
 - [Cache robots per origin and coordinate conservative host pacing](../docs/robots-and-politeness/ADR-0017-robots-cache-and-host-politeness.md)
 - [Enforce host politeness across processes with a crawl\_host row and one atomic claim](../docs/robots-and-politeness/ADR-0042-shared-host-politeness-in-postgres.md)
 - [Python's urllib.robotparser ignored wildcard Disallow rules and longest-match Allow](../docs/robots-and-politeness/INC-0004-stdlib-robots-parser-ignored-wildcards.md)

@@ -12,6 +12,8 @@ Drishti is a standalone, general-purpose web crawler. [Developer's Eye](https://
 
 > **Status:** 1.0 is stable and running in production. 2.0 started on Nov 26, 2026. Everything marked 🛠 below is planned, not shipped.
 
+**Documentation:** [start here](docs/README.md)
+
 ---
 
 ## Why Drishti
