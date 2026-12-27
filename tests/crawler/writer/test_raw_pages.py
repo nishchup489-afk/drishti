@@ -1,5 +1,6 @@
 """WARC files written by RawPageWriter, read back by offset with FastWARC and by warcio."""
 import errno
+import gzip
 import io
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +11,7 @@ from fastwarc.warc import ArchiveIterator as FastArchiveIterator
 from warcio.archiveiterator import ArchiveIterator
 
 from crawler.policy_and_politeness.robots_policy import RobotsDecision
-from crawler.writer.raw_pages import RawPageWriter
+from crawler.writer.raw_pages import RawPageWriter, RawRecordError, read_raw_record
 from tests.http_doubles import fetch_result
 
 URL = "https://example.com/docs"
@@ -71,6 +72,82 @@ def test_original_and_its_request_read_back_by_offset(writer, tmp_path):
     assert next(records, None) is None
 
 
+def test_reader_returns_the_exact_bytes_from_every_file(tmp_path):
+    writer = RawPageWriter(tmp_path, max_file_bytes=1)
+    headers = [("Set-Cookie", "a=1"), ("X-Note", "caf\u00e9"), ("set-cookie", "b=2")]
+    bodies = [answer().body, b"", bytes(range(256)) * 500]
+    stored = [writer.write(answer(body=body, headers=headers), None) for body in bodies]
+    revisit = writer.write(not_modified({"ETag": '"2"'}), stored[0])
+    writer.close()
+    assert len({raw.warc_file for raw in (*stored, revisit)}) == 4
+    for raw, body in zip(stored, bodies):
+        page = read_raw_record(tmp_path, raw)
+        assert page.body == body and page.url == URL
+        assert datetime.fromisoformat(page.warc_date) == AT
+        assert page.head == b"HTTP/1.1 200 Test\r\nSet-Cookie: a=1\r\nX-Note: caf\xe9\r\nset-cookie: b=2"
+    page = read_raw_record(tmp_path, revisit)
+    assert (page.head, page.body) == (b'HTTP/1.1 304 Test\r\nETag: "2"', b"")
+
+
+def _flip(content, position):
+    return content[:position] + bytes([content[position] ^ 1]) + content[position + 1:]
+
+
+def _repack(content, old, new):
+    """Change the text inside a record and compress it again, so that the checksum is right."""
+    text = gzip.decompress(content)
+    assert old in text
+    return gzip.compress(text.replace(old, new))
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    (lambda member: None, "cannot be read"),
+    (lambda member: b"", "ends inside the record"),
+    (lambda member: member[:-1], "ends inside the record"),
+    (lambda member: member[:-9] + bytes(9), "is damaged"),
+    (lambda member: _flip(member, 0), "is damaged"),
+    (lambda member: _flip(member, len(member) // 2), "is damaged"),
+    (lambda member: _flip(member, len(member) - 6), "is damaged"),
+    (lambda member: bytes(len(member)), "is damaged"),
+    (lambda member: gzip.compress(b"not a WARC record"), "is damaged"),
+    (lambda member: gzip.compress(b""), "is damaged"),
+    (lambda member: member + member, "is damaged"),
+    (lambda member: _repack(member, b"page two", b"page 2.0"), "does not match its digest"),
+    (lambda member: _repack(member, b"Type: response", b"Type: resource"), "holds another record"),
+], ids=["no-file", "empty-file", "cut-short", "end-overwritten", "first-byte", "middle", "checksum", "zeros",
+        "not-warc", "empty-member", "two-members", "other-body", "other-type"])
+def test_damaged_record_is_refused_and_its_neighbours_stay_readable(writer, tmp_path, damage, message):
+    first, bad, last = (writer.write(answer(body=b"page " + name), None) for name in (b"one", b"two", b"three"))
+    writer.close()
+    path = tmp_path / bad.warc_file
+    content = path.read_bytes()
+    start, end = bad.warc_offset, bad.warc_offset + bad.warc_length
+    member = damage(content[start:end])
+
+    if member is None:
+        path.unlink()
+    elif len(member) < bad.warc_length and message == "ends inside the record":
+        path.write_bytes(content[:start] + member)
+    else:
+        path.write_bytes(content[:start] + member + content[end:])
+        bad = bad.model_copy(update={"warc_length": len(member)})
+        assert read_raw_record(tmp_path, last.model_copy(
+            update={"warc_offset": last.warc_offset + len(member) - (end - start)})).body == b"page three"
+    with pytest.raises(RawRecordError, match=message):
+        read_raw_record(tmp_path, bad)
+    if member is not None:
+        assert read_raw_record(tmp_path, first).body == b"page one"
+
+
+def test_pointer_to_another_record_is_refused(writer, tmp_path):
+    one, two = writer.write(answer(body=b"one"), None), writer.write(answer(body=b"two"), None)
+    revisit = writer.write(not_modified(), one)
+    swapped = one.model_copy(update={"warc_offset": two.warc_offset, "warc_length": two.warc_length})
+    for pointer in (swapped, one.model_copy(update={"revisit": True}), revisit.model_copy(update={"revisit": False})):
+        with pytest.raises(RawRecordError, match="another record"):
+            read_raw_record(tmp_path, pointer)
+
+
 @pytest.mark.parametrize(("name", "value", "stored_name"), [
     ("Transfer-Encoding", "chunked", "X-Crawler-Transfer-Encoding"),
     ("content-length", "999", "X-Crawler-content-length"),
@@ -128,6 +205,16 @@ def test_a_304_without_any_original_stores_nothing(writer, tmp_path):
 def test_identical_page_is_stored_again_when_its_original_is_gone(writer, tmp_path):
     original = writer.write(answer(), None).model_copy(update={"warc_file": "missing.warc.gz"})
     assert not writer.write(answer(), original).revisit
+
+
+def test_identical_page_is_stored_again_when_the_body_of_its_original_is_damaged(writer, tmp_path):
+    original = writer.write(answer(), None)
+    writer.close()
+    path = tmp_path / original.warc_file
+    path.write_bytes(_flip(path.read_bytes(), original.warc_length - 6))
+    assert not writer.can_read(original)
+    again = writer.write(answer(), original)
+    assert not again.revisit and writer.can_read(again)
 
 
 def test_new_file_after_the_size_limit(tmp_path):

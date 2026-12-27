@@ -1,4 +1,4 @@
-"""Append the original HTTP exchange of each stored page to WARC files on local disk."""
+"""Keep the original HTTP exchange of each stored page in WARC files on local disk."""
 from __future__ import annotations
 
 import base64
@@ -8,6 +8,7 @@ import logging
 import os
 import threading
 import uuid
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from fastwarc.stream_io import GzipWriter
 from fastwarc.warc import ArchiveIterator, WarcRecord, WarcRecordType
 
 from config.crawler import WARC_MAX_FILE_BYTES
-from crawler.records import FetchRecord, RawRecord
+from crawler.records import FetchRecord, RawRecord, StoredResponse
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +74,49 @@ def _gzip_member(record: WarcRecord) -> bytes:
     member.finish()
     member.flush()
     return output.getvalue()
+
+
+class RawRecordError(Exception):
+    """A record is missing or damaged, or is not the one that the database points to."""
+
+
+def read_raw_record(directory: Path, pointer: RawRecord) -> StoredResponse:
+    """Return one stored response, or raise RawRecordError if any of it is wrong.
+
+    Only the bytes of this record are read, so damage elsewhere in the file does
+    not matter.
+    """
+    name = pointer.warc_file
+    try:
+        with open(directory / name, "rb") as file:
+            file.seek(pointer.warc_offset)
+            member = file.read(pointer.warc_length)
+    except OSError as error:
+        raise RawRecordError(f"{name} cannot be read: {error.strerror}") from error
+    if len(member) != pointer.warc_length:
+        raise RawRecordError(f"{name} ends inside the record")
+
+    # FastWARC accepts a gzip member that was cut off. zlib reports the end only
+    # after the checksum of the whole member was right.
+    gunzip = zlib.decompressobj(wbits=31)
+    try:
+        content = gunzip.decompress(member)
+        record = next(ArchiveIterator(io.BytesIO(content), parse_http=False), None)
+    except (zlib.error, OSError) as error:
+        raise RawRecordError(f"The record in {name} is damaged: {error}") from error
+    if record is None or not gunzip.eof or gunzip.unused_data:
+        raise RawRecordError(f"The record in {name} is damaged: it is not one whole gzip member")
+
+    kind = WarcRecordType.revisit if pointer.revisit else WarcRecordType.response
+    if record.record_type != kind or record.headers.get("WARC-Payload-Digest") != pointer.payload_digest:
+        raise RawRecordError(f"{name} holds another record at this position")
+    head, _, body = record.reader.read().partition(b"\r\n\r\n")
+    if not pointer.revisit and _digest(body) != pointer.payload_digest:
+        raise RawRecordError(f"The body in {name} does not match its digest")
+    return StoredResponse(
+        record_id=record.headers["WARC-Record-ID"], url=record.headers["WARC-Target-URI"],
+        warc_date=record.headers["WARC-Date"], head=head, body=body,
+    )
 
 
 class RawPageWriter:
@@ -134,6 +178,10 @@ class RawPageWriter:
             payload_digest=payload_digest, revisit=reference is not None,
         )
 
+    def can_read(self, original: RawRecord) -> bool:
+        """Check the whole original. If this is False, the page must be downloaded in full."""
+        return self._reference(original) is not None
+
     def close(self) -> None:
         """Finish the current file. A later write starts a new one."""
         with self._lock:
@@ -142,22 +190,14 @@ class RawPageWriter:
     def _reference(self, original: RawRecord) -> dict[str, str] | None:
         """Read what a revisit must say about its original, or None if it cannot be read."""
         try:
-            with open(self._directory / original.warc_file, "rb") as file:
-                file.seek(original.warc_offset)
-                member = file.read(original.warc_length)
-            record = next(ArchiveIterator(io.BytesIO(member), parse_http=False), None)
-        except OSError:
-            return None
-        if (
-            record is None
-            or len(member) != original.warc_length
-            or record.headers.get("WARC-Payload-Digest") != original.payload_digest
-        ):
+            stored = read_raw_record(self._directory, original)
+        except RawRecordError as error:
+            logger.warning("Raw copy cannot be used: %s", error)
             return None
         return {
-            "WARC-Refers-To": record.headers["WARC-Record-ID"],
-            "WARC-Refers-To-Target-URI": record.headers["WARC-Target-URI"],
-            "WARC-Refers-To-Date": record.headers["WARC-Date"],
+            "WARC-Refers-To": stored.record_id,
+            "WARC-Refers-To-Target-URI": stored.url,
+            "WARC-Refers-To-Date": stored.warc_date,
         }
 
     def _append(self, response: bytes, request: bytes) -> tuple[str, int, int]:
