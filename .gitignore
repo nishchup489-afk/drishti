@@ -17,6 +17,9 @@ dist/
 # Local Poetry settings (virtualenvs.in-project etc.)
 poetry.toml
 
+# Raw responses saved by the crawler; they can hold cookies that sites set
+data/
+
 # Logs and reports written at runtime
 *.log
 logs/
