@@ -30,5 +30,5 @@ The identified decisions for this feature are indexed above. Record new decision
 
 ## Rules for future changes
 
-- Version changes to fingerprint semantics.
+- Version changes to fingerprint semantics: raise `EXTRACTOR_VERSION` when the same page would give another text ([ADR-0061](../document-writer/ADR-0061-keep-every-version-of-a-pages-text.md)).
 - Keep content and index hashes conceptually separate.

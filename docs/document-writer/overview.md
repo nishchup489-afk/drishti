@@ -4,7 +4,7 @@ Area: crawler · Status: active
 
 ## Purpose
 
-Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060).
+Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060). `document` holds the newest text of a page, and `document_version` holds every text it has had. `drishti versions` lists them (ADR-0061).
 
 Reviewed against `facd333` on 2026-11-02. “Active” means implementation exists, not that it is integrated into every caller or production-verified.
 
@@ -13,6 +13,8 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 - [`crawler/writer/raw_pages.py`](../../crawler/writer/raw_pages.py)
 - [`crawler/raw_show.py`](../../crawler/raw_show.py)
 - [`crawler/raw_clean.py`](../../crawler/raw_clean.py)
+- [`crawler/writer/documents.py`](../../crawler/writer/documents.py)
+- [`crawler/page_versions.py`](../../crawler/page_versions.py)
 - [`crawler/src/crawler/writer`](../../../crawler/src/crawler/writer)
 - [`crawler/src/crawler/worker/jobs/utility.py`](../../../crawler/src/crawler/worker/jobs/utility.py)
 
@@ -30,6 +32,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | [ADR-0050](ADR-0050-feed-records-never-replace-fetched-pages.md) | decision | A feed or API record never replaces a fetched page, and only a page can remove or revive one | superseded |
 | [ADR-0052](ADR-0052-acquisition-provenance-and-content-quality.md) | decision | Preserve first acquisition ownership and reject poorer replacement content | accepted |
 | [ADR-0060](ADR-0060-raw-responses-in-warc-files.md) | decision | Keep the original response of every parsed page in local WARC files | accepted |
+| [ADR-0061](ADR-0061-keep-every-version-of-a-pages-text.md) | decision | Keep the text of every version of a page in its own table | accepted |
 | [INC-0037](INC-0037-thin-pages-and-competing-sources-replaced-content.md) | incident | Thin pages and competing sources replaced richer content and ownership | resolved |
 
 ## Decisions to record
@@ -45,7 +48,7 @@ The identified decisions for this feature are indexed above. Record new decision
 - The indexer removes index rows and queues vocabulary deltas in its index transaction; the crawler only marks stored content unavailable (ADR-0043, ADR-0052).
 - Selected page content can reset `is_available`, `unavailable_at`, `unavailable_http_status`; a rejected competing page or a feed/API record cannot revive it (ADR-0052).
 - A feed or API record must not replace a fetched page (ADR-0050).
-- Do not store bodies in PostgreSQL (ADR-0021, ADR-0060).
+- Do not store response bodies in PostgreSQL (ADR-0021, ADR-0060). Extracted text belongs there.
 - Do not store a page whose original could not be written.
 - Do not delete or overwrite a page's newest original.
 - Do not write a WARC record inside a transaction or inside the replayable finalize.
@@ -57,6 +60,13 @@ The identified decisions for this feature are indexed above. Record new decision
 - Do not send validators before the whole original was checked.
 - Do not log header values or bodies, and do not publish `data/warc/`. The files can hold cookies.
 - Do not store a header that claims an encoding or length the stored body does not have.
+- Do not delete or change a saved version (ADR-0061).
+- Save a version only in the transaction that writes its document.
+- Do not add a statement for unchanged pages.
+- Do not copy the WARC position into a version. Refer to the attempt.
+- Raise `EXTRACTOR_VERSION` when the same page would give another text.
+- Leave a version's attempt or extractor version null if it is not certain.
+- Before editing how versions are saved, check the upsert and its row locks in `store_documents`.
 - Keep removal and revival semantics covered by persistence tests.
 - Fix incremental correctness before recounting and resuming writers.
 - Do not reintroduce a permanent vocabulary worker without an ADR.

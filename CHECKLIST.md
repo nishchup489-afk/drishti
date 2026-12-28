@@ -139,15 +139,18 @@ The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 - **Done when:** changing the extractor and re-running it over stored WARCs needs zero new fetches.
 
 ### 1.4 Page versions
-- [ ] New table `document_version`: `id`, `document_id`, `version_no`, `fetched_at`, `content_hash`, `title`, `body`, `metadata`, `extractor_version`, raw-storage pointer, `previous_version_id`
-- [ ] `document` keeps pointing to the latest version (fast search path unchanged)
-- [ ] On `updated`, insert a new version; on `unchanged`, insert nothing (only update the fetch time)
-- [ ] Unique constraint `(document_id, version_no)`
-- [ ] Indexes for "versions of URL X" and "versions in time range"
-- [ ] Retention policy (e.g. keep all versions; or keep N + one per month)
-- [ ] Backfill: the current document row becomes version 1
-- [ ] Migration tested up and down
-- [ ] Tests: new → v1, updated → v2, unchanged → no new row, concurrent writers don't create duplicate version numbers
+
+[Project log](0-project-log/M1/1.4/page-versions.md) · [ADR-0061](docs/document-writer/ADR-0061-keep-every-version-of-a-pages-text.md)
+
+- [x] New table `document_version`: `id`, `document_id`, `version_no`, `fetched_at`, `content_hash`, `title`, `description`, `body`, `metadata`, `extractor_version`, `crawl_attempt_id` (the attempt says where the original is)
+- [x] `document` keeps pointing to the latest version (fast search path unchanged)
+- [x] When the text changed, insert a new version; otherwise insert nothing (only update the fetch time)
+- [x] Unique constraint `(document_id, version_no)`
+- [x] Indexes for "versions of URL X" and "versions in time range"
+- [x] Retention policy: keep all versions
+- [x] Backfill: the current document row becomes version 1
+- [x] Migration tested up and down
+- [x] Tests: new → v1, updated → v2, unchanged → no new row, concurrent writers don't create duplicate version numbers
 - **Done when:** for any URL you can list every version with its timestamp.
 
 ### 1.5 Diffs
