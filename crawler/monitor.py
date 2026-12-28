@@ -8,6 +8,7 @@ import sys
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from io import TextIOWrapper
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -29,6 +30,7 @@ from textual.worker import Worker
 from config.crawler import REPLACED_ORIGINAL_PERIOD, WARC_DIRECTORY
 from crawler.frontier.urls import normalize_url
 from crawler.page_diff import diff_text
+from crawler.page_diff_view import DiffView
 from crawler.page_versions import NoPair, NoVersions, PageVersion, find_pair, find_versions, version_lines
 from crawler.raw_clean import CleanError, FileResult, clean as clean_raw, interrupted
 from crawler.raw_show import NoStoredPage, describe, find_visit, parse_at, read_visit, terminal_text
@@ -419,9 +421,13 @@ def diff(
         raise _fail(str(error)) from None
     except QUERY_ERRORS as error:
         raise _fail(database_error(error)) from None
-    output = terminal_text(diff_text(canonical_url, old, new, show_all=show_all).encode())
+    if sys.stdout.isatty():
+        # A console with an old encoding shows a character it does not have as a code.
+        if isinstance(sys.stdout, TextIOWrapper): sys.stdout.reconfigure(errors="backslashreplace")
+        Console().print(DiffView(canonical_url, old, new, show_all))
+        return
     # In a file or a pipe, Windows would use an old encoding that has no emoji and fail.
-    typer.echo(output if sys.stdout.isatty() else output.encode())
+    typer.echo(terminal_text(diff_text(canonical_url, old, new, show_all=show_all).encode()).encode())
 
 
 def _size(count: int) -> str:

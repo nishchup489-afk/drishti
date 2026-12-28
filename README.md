@@ -251,18 +251,22 @@ The list shows the number, date and title of each version. It also says whether 
 
 ```text
 > poetry run drishti diff https://example.com/prices
-URL:  https://example.com/prices
-From: version 2, 2026-12-27T08:30:00Z
-To:   version 3, 2026-12-28T08:30:00Z
+Prices
+https://example.com/prices
+From version 2, 27 Dec 2026, 08:30 UTC
+To   version 3, 28 Dec 2026, 08:30 UTC
+1 change  +1 -1 lines  2 small changes hidden
 
-Table, under "Plans"
-- Pro | $20
-+ Pro | $25
+Table · Plans
+  - Pro | $20
+  + Pro | $25
 
 2 small changes hidden: last updated date, view or comment count. Add --all to see them.
 ```
 
-`-` marks a removed line and `+` an added one. Choose other versions with `--from 1 --to 3`. The older one always comes first. Small changes without meaning are hidden, but always counted, and `--all` shows them. If a hidden change was important, or shown noise annoys you, [add the page as an example](tests/crawler/page_diff/README.md). [ADR-0062](docs/document-writer/ADR-0062-show-changes-and-hide-only-certain-noise.md) has the rules.
+`-` marks a removed line, in red, and `+` an added one, in green. If a removed and an added line clearly belong together, the words that differ are marked, here `$20` and `$25`. Set `NO_COLOR=1` to turn the colors off. In a file or a pipe, the output is plain UTF-8 text with a simpler layout.
+
+Choose other versions with `--from 1 --to 3`. The older one always comes first. Small changes without meaning are hidden, but always counted, and `--all` shows them. If a hidden change was important, or shown noise annoys you, [add the page as an example](tests/crawler/page_diff/README.md). [ADR-0062](docs/document-writer/ADR-0062-show-changes-and-hide-only-certain-noise.md) has the rules.
 
 ### Show a stored page
 

@@ -3,6 +3,9 @@
 Needs TEST_DATABASE_URL: a migrated, dedicated database with "test" in its name.
 """
 import asyncio
+import io
+import re
+import sys
 
 import pytest
 import typer.testing
@@ -138,6 +141,31 @@ async def test_emoji_in_a_pipe_with_an_old_windows_encoding(site, diff_command):
     runner = typer.testing.CliRunner(charset="cp1252")
     result = await asyncio.to_thread(runner.invoke, monitor.app, ["diff", site.url])
     assert result.exit_code == 0 and "+ Python \N{ROCKET}".encode() in result.stdout_bytes
+
+
+class Terminal(io.TextIOWrapper):
+    def isatty(self):
+        return True
+
+
+@pytest.mark.parametrize("encoding, rocket", [("utf-8", "\N{ROCKET}"), ("cp1252", r"\U0001f680")])
+@pytest.mark.parametrize("no_color", [False, True])
+async def test_view_in_a_terminal(site, raw_command, monkeypatch, encoding, rocket, no_color):
+    await crawl(site, FIRST, page("Python text number \N{ROCKET}."))
+    monkeypatch.setattr("rich.console.detect_legacy_windows", lambda: False)
+    for name in ("FORCE_COLOR", "NO_COLOR", "TTY_COMPATIBLE"): monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("COLUMNS", "80")
+    if no_color: monkeypatch.setenv("NO_COLOR", "1")
+    screen = Terminal(io.BytesIO(), encoding=encoding)
+    monkeypatch.setattr(sys, "stdout", screen)
+    await asyncio.to_thread(monitor.app, ["diff", site.url], standalone_mode=False)
+    screen.flush()
+    output = screen.buffer.getvalue().decode(encoding)
+    assert ("\x1b[31m" in output) is not no_color
+    rows = re.sub(r"\x1b\[[\d;]*m", "", output).splitlines()
+    assert rows[1] == site.url and rows[4].startswith("1 change  +1 -1 lines")
+    assert rows[-3:] == ["Text", "  - Python text number 1.", f"  + Python text number {rocket}."]
 
 
 async def test_version_without_headings_code_and_body(site, diff_command):
