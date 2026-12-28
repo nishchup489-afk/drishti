@@ -105,7 +105,7 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 
 The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 
-Done: 1.1, 1.2 and 1.4. Order of the rest: 1.5, 1.6, 1.3, 1.7, 1.8, then the exit criteria.
+Done: 1.1, 1.2 and 1.4. In 1.5, the command is done and the `change` table is open. Order of the rest: 1.5, 1.6, 1.3, 1.7, 1.8, then the exit criteria.
 
 ### 1.1 Conditional GET
 
@@ -165,13 +165,17 @@ Done: 1.1, 1.2 and 1.4. Order of the rest: 1.5, 1.6, 1.3, 1.7, 1.8, then the exi
 - **Done when:** for any URL you can list every version with its timestamp.
 
 ### 1.5 Diffs
-- [ ] Text diff between consecutive versions (line or block level)
-- [ ] Split the page into regions (headings, paragraphs, tables, code blocks) and diff by region
-- [ ] Noise filters: ignore timestamps, cookie banners, "last updated" footers, rotating ads, CSRF tokens
+
+[Project log](0-project-log/M1/1.5/show-page-changes.md) · [ADR-0062](docs/document-writer/ADR-0062-show-changes-and-hide-only-certain-noise.md)
+
+- [x] Text diff between any two versions, line by line
+- [x] Show for each change if it is a heading, text, a table or code, and the heading above it
+- [x] Noise filters: "last updated" and publication dates, copyright years, view and comment counts, spacing. The parser already removes forms (with CSRF tokens), footers, and cookie banners and ads with common class names
+- [ ] Try the noise filters on real pages, before the table below is built
 - [ ] New table `change`: `id`, `document_id`, `from_version`, `to_version`, `detected_at`, `diff` (stored or computed), `size` (added/removed), `region`
 - [ ] Ignore whitespace-only and noise-only changes (don't create a `change` row)
-- [ ] API/CLI: `drishti diff <url> --from <v> --to <v>`
-- [ ] Tests: golden pairs of pages with expected diffs, including noise-only pairs
+- [x] CLI: `drishti diff <url> --from <v> --to <v>`
+- [x] Tests: golden pairs of pages with expected diffs, including noise-only pairs
 - **Done when:** a real docs page edit shows up as a clean, readable diff, and a timestamp-only edit shows nothing.
 
 ### 1.6 Adaptive recrawl

@@ -16,6 +16,7 @@ Each area below has an overview with its purpose, its rules and a list of its re
 | What is stored for a page? | [Document persistence](document-writer/overview.md) |
 | How do I see the original response of a page? | [Show a stored page](../README.md#show-a-stored-page) |
 | How do I see the older versions of a page? | [List the versions of a page](../README.md#list-the-versions-of-a-page) |
+| How do I see what changed on a page? | [Show what changed on a page](../README.md#show-what-changed-on-a-page) |
 | What happens after a crash or a database restart? | [Worker lifecycle and recovery](worker-runtime/overview.md) |
 | What is done and what comes next? | [Checklist](../CHECKLIST.md) |
 

@@ -1,0 +1,3 @@
+Text, under "Install"
+- Use version 1.
++ Use version 2.

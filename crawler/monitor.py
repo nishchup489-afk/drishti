@@ -28,7 +28,8 @@ from textual.worker import Worker
 
 from config.crawler import REPLACED_ORIGINAL_PERIOD, WARC_DIRECTORY
 from crawler.frontier.urls import normalize_url
-from crawler.page_versions import NoVersions, PageVersion, find_versions, version_lines
+from crawler.page_diff import diff_text
+from crawler.page_versions import NoPair, NoVersions, PageVersion, find_pair, find_versions, version_lines
 from crawler.raw_clean import CleanError, FileResult, clean as clean_raw, interrupted
 from crawler.raw_show import NoStoredPage, describe, find_visit, parse_at, read_visit, terminal_text
 from crawler.worker.monitoring import completed_last_five_minutes, inspect_attempt, worker_statuses
@@ -36,6 +37,7 @@ from crawler.worker.reporting import frontier_counts, recent_failed_attempts
 from crawler.writer.raw_pages import RawRecordError
 from db.core.session import SessionFactory, engine
 from db.models.crawl_attempt import CrawlAttempt
+from db.models.document_version import DocumentVersion
 
 
 QUERY_ERRORS = (OSError, SQLAlchemyError, PostgresError)
@@ -320,6 +322,17 @@ async def _load_versions(normalized_url: str) -> tuple[str, list[PageVersion]]:
         await engine.dispose()
 
 
+async def _load_pair(
+    normalized_url: str, from_number: int | None, to_number: int | None,
+) -> tuple[str, DocumentVersion, DocumentVersion]:
+    engine.echo = False
+    try:
+        async with read_only_session() as session:
+            return await find_pair(session, normalized_url, from_number, to_number)
+    finally:
+        await engine.dispose()
+
+
 async def run_monitor(refresh: int, source_id: int | None, once: bool) -> None:
     engine.echo = False
     try:
@@ -383,6 +396,32 @@ def versions(url: Annotated[str, typer.Argument(help="Page URL.")]) -> None:
     except QUERY_ERRORS as error:
         raise _fail(database_error(error)) from None
     typer.echo(terminal_text(version_lines(*found).encode()))
+
+
+@app.command()
+def diff(
+    url: Annotated[str, typer.Argument(help="Page URL.")],
+    from_number: Annotated[int | None, typer.Option(
+        "--from", help="Version to compare from. Default: the one before --to.")] = None,
+    to_number: Annotated[int | None, typer.Option("--to", help="Version to compare to. Default: the newest.")] = None,
+    show_all: Annotated[bool, typer.Option("--all", help="Also show the small changes that are normally hidden.")] = False,
+) -> None:
+    """Show what changed between two saved versions of a page's text.
+
+    Removed lines begin with "-" and added lines with "+".
+    The older version always comes first, even if --from is higher than --to.
+    Changes without meaning, such as a new "last updated" date, are only counted.
+    """
+    try:
+        canonical_url, old, new = asyncio.run(
+            _load_pair(_normalized(url), from_number, to_number), loop_factory=_LOOP_FACTORY)
+    except (NoVersions, NoPair) as error:
+        raise _fail(str(error)) from None
+    except QUERY_ERRORS as error:
+        raise _fail(database_error(error)) from None
+    output = terminal_text(diff_text(canonical_url, old, new, show_all=show_all).encode())
+    # In a file or a pipe, Windows would use an old encoding that has no emoji and fail.
+    typer.echo(output if sys.stdout.isatty() else output.encode())
 
 
 def _size(count: int) -> str:

@@ -1,0 +1,3 @@
+Code, under "Example"
+- client.connect(timeout=10)
++ client.connect(timeout=30)

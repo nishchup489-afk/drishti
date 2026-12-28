@@ -1,0 +1,3 @@
+Text, under "Guide"
+- The free plan includes 1,000 views per month.
++ The free plan includes 1,250 views per month.

@@ -1,0 +1,3 @@
+Table, under "Prices"
+- Pro | $20
++ Pro | $25
