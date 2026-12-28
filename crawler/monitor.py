@@ -26,8 +26,9 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Label, Static
 from textual.worker import Worker
 
-from config.crawler import WARC_DIRECTORY
+from config.crawler import REPLACED_ORIGINAL_PERIOD, WARC_DIRECTORY
 from crawler.frontier.urls import normalize_url
+from crawler.raw_clean import CleanError, FileResult, clean as clean_raw, interrupted
 from crawler.raw_show import NoStoredPage, describe, find_visit, parse_at, read_visit, terminal_text
 from crawler.worker.monitoring import completed_last_five_minutes, inspect_attempt, worker_statuses
 from crawler.worker.reporting import frontier_counts, recent_failed_attempts
@@ -322,7 +323,7 @@ async def run_monitor(refresh: int, source_id: int | None, once: bool) -> None:
 
 _LOOP_FACTORY = asyncio.SelectorEventLoop if sys.platform == "win32" else None
 app = typer.Typer(name="drishti", no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
-_raw_app = typer.Typer(no_args_is_help=True, help="Read the stored original responses.")
+_raw_app = typer.Typer(no_args_is_help=True, help="Read or clean up the stored original responses.")
 app.add_typer(_raw_app, name="raw")
 
 
@@ -350,6 +351,66 @@ def _fail(message: str) -> typer.Exit:
     return typer.Exit(1)
 
 
+def _size(count: int) -> str:
+    size = float(count)
+    for unit in ("bytes", "KB", "MB"):
+        if size < 1000:
+            return f"{size:.0f} {unit}" if unit == "bytes" else f"{size:.1f} {unit}"
+        size /= 1000
+    return f"{size:.1f} GB"
+
+
+def _result_line(result: FileResult) -> str:
+    if result.skipped is not None:
+        return f"{result.name}: skipped with {result.removable:,} replaced originals: {result.skipped}"
+    action = f"rewrite with {result.kept:,} other records" if result.kept else "delete the file"
+    line = (f"{result.name}: {result.removable:,} replaced originals, {action}, "
+            f"frees {_size(result.freed)} of {_size(result.size)}")
+    return line + (". Another program has the old file open, so the next run deletes it" if result.waiting else "")
+
+
+async def _clean_raw(apply: bool) -> None:
+    engine.echo = False
+    changed: list[FileResult] = []
+    skipped = 0
+    try:
+        async for result in clean_raw(SessionFactory, WARC_DIRECTORY, apply=apply):
+            typer.echo(terminal_text(_result_line(result).encode()))
+            if result.skipped is None:
+                changed.append(result)
+            else:
+                skipped += 1
+    finally:
+        await engine.dispose()
+    typer.echo(
+        f"{'Deleted' if apply else 'Would delete'} {sum(result.removable for result in changed):,} replaced originals "
+        f"in {len(changed):,} files and free{'d' if apply else ''} {_size(sum(result.freed for result in changed))}. "
+        f"Skipped {skipped:,} files."
+    )
+
+
+@_raw_app.command("clean")
+def raw_clean(
+    apply: Annotated[bool, typer.Option("--apply", help="Really delete. Without this, nothing is changed.")] = False,
+) -> None:
+    """Delete originals that a newer one replaced at least 30 days ago.
+
+    A page's newest original always stays. A deleted original cannot be shown or
+    replayed again.
+    """
+    if not apply:
+        typer.echo("Preview. Nothing is changed. Add --apply to delete.")
+        if waiting := interrupted(WARC_DIRECTORY):
+            typer.echo(f"An earlier cleanup was interrupted in {waiting:,} files. --apply finishes it first.")
+    typer.echo(f"Originals that were replaced at least {REPLACED_ORIGINAL_PERIOD.days} days ago:")
+    try:
+        asyncio.run(_clean_raw(apply), loop_factory=_LOOP_FACTORY)
+    except CleanError as error:
+        raise _fail(str(error)) from None
+    except QUERY_ERRORS as error:
+        raise _fail(f"{database_error(error)}. Nothing is lost. Run the command again") from None
+
+
 @_raw_app.command()
 def show(
     url: Annotated[str, typer.Argument(help="Page URL.")],
@@ -370,7 +431,12 @@ def show(
         raise typer.BadParameter(str(error), param_hint="URL") from None
     try:
         visit, source = asyncio.run(_load_visit(normalized_url, moment), loop_factory=_LOOP_FACTORY)
-        answer, body = read_visit(WARC_DIRECTORY, visit, source)
+        try:
+            answer, body = read_visit(WARC_DIRECTORY, visit, source)
+        except RawRecordError:
+            # A cleanup may have moved the record after the lookup, so look again once.
+            visit, source = asyncio.run(_load_visit(normalized_url, moment), loop_factory=_LOOP_FACTORY)
+            answer, body = read_visit(WARC_DIRECTORY, visit, source)
     except (NoStoredPage, RawRecordError) as error:
         raise _fail(str(error)) from None
     except QUERY_ERRORS as error:

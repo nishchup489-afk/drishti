@@ -4,8 +4,9 @@ from __future__ import annotations
 from datetime import date, datetime, time, timezone
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from crawler.records import RawRecord, StoredResponse
 from crawler.writer.raw_pages import RawRecordError, read_raw_record
@@ -71,9 +72,15 @@ async def find_visit(
         result = visit.outcome or "not finished"
         if visit.http_status is not None:
             result += f", HTTP {visit.http_status}"
-        older = await session.scalar(until.where(CrawlAttempt.warc_file.is_not(None)))
+        original = aliased(CrawlAttempt)
+        older = await session.scalar(
+            until.outerjoin(original, original.id == CrawlAttempt.warc_refers_to_id)
+            .where(CrawlAttempt.warc_file.is_not(None),
+                   or_(CrawlAttempt.warc_refers_to_id.is_(None), original.warc_file.is_not(None))))
         hint = f"Try --at {_utc_text(older.started_at)}" if older else "No earlier visit has one either"
-        raise NoStoredPage(f"The visit at {_utc_text(visit.started_at)} ({result}) has no stored copy. {hint}")
+        # Only a cleanup clears the pointer and leaves the digest.
+        state = "has no stored copy" if visit.payload_digest is None else "had a copy that is no longer stored"
+        raise NoStoredPage(f"The visit at {_utc_text(visit.started_at)} ({result}) {state}. {hint}")
 
     if visit.warc_refers_to_id is None:
         return visit, visit
