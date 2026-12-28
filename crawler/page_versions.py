@@ -1,4 +1,4 @@
-"""Find the saved versions of a page for `drishti versions`."""
+"""Find the saved versions of a page for `drishti versions` and `drishti diff`."""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -21,6 +21,10 @@ class NoVersions(Exception):
     """Drishti holds no text of a page with this URL."""
 
 
+class NoPair(Exception):
+    """The page has no two versions with the chosen numbers."""
+
+
 @dataclass(frozen=True, slots=True)
 class PageVersion:
     """One row of the list."""
@@ -32,8 +36,8 @@ class PageVersion:
     original: str
 
 
-async def find_versions(session: AsyncSession, normalized_url: str) -> tuple[str, list[PageVersion]]:
-    """Return the canonical URL of a page and its versions, oldest first. Raises NoVersions.
+async def _find_document(session: AsyncSession, normalized_url: str) -> tuple[int, str]:
+    """Return the ID and the canonical URL of a page. Raises NoVersions.
 
     The page is the document with this URL. If there is none, it is the document that
     the newest visit to this URL brought, because a page can name another canonical URL.
@@ -55,7 +59,12 @@ async def find_versions(session: AsyncSession, normalized_url: str) -> tuple[str
         if not visited:
             raise NoVersions(f"This URL is queued but no page was downloaded yet: {normalized_url}")
         raise NoVersions(f"Drishti visited this URL but stored no page text for it: {normalized_url}")
+    return document.id, document.canonical_url
 
+
+async def find_versions(session: AsyncSession, normalized_url: str) -> tuple[str, list[PageVersion]]:
+    """Return the canonical URL of a page and its versions, oldest first. Raises NoVersions."""
+    document_id, canonical_url = await _find_document(session, normalized_url)
     original = aliased(CrawlAttempt)
     # The body is in the visit's own record or, if the visit found the same bytes as
     # before, in the original that its record refers to. Only a cleanup clears a
@@ -71,11 +80,43 @@ async def find_versions(session: AsyncSession, normalized_url: str) -> tuple[str
         select(DocumentVersion.version_no, DocumentVersion.fetched_at, DocumentVersion.title, state)
         .outerjoin(CrawlAttempt, CrawlAttempt.id == DocumentVersion.crawl_attempt_id)
         .outerjoin(original, original.id == CrawlAttempt.warc_refers_to_id)
-        .where(DocumentVersion.document_id == document.id)
+        .where(DocumentVersion.document_id == document_id)
         .order_by(DocumentVersion.version_no))]
     if not versions:
-        raise NoVersions(f"This page has no saved version yet: {document.canonical_url}")
-    return document.canonical_url, versions
+        raise NoVersions(f"This page has no saved version yet: {canonical_url}")
+    return canonical_url, versions
+
+
+async def find_pair(session: AsyncSession, normalized_url: str, from_number: int | None = None,
+                    to_number: int | None = None) -> tuple[str, DocumentVersion, DocumentVersion]:
+    """Return the canonical URL of a page and two of its versions, the older one first.
+
+    Without to_number, the second one is the newest. Without from_number, the first one is
+    the version before the second. Raises NoVersions, or NoPair if the numbers do not fit.
+    """
+    document_id, canonical_url = await _find_document(session, normalized_url)
+    newest = await session.scalar(
+        select(func.max(DocumentVersion.version_no)).where(DocumentVersion.document_id == document_id))
+    if newest is None:
+        raise NoVersions(f"This page has no saved version yet: {canonical_url}")
+    # The numbers have no gaps.
+    existing = "only version 1" if newest == 1 else f"versions 1 to {newest}"
+    for number in (from_number, to_number):
+        if number is not None and not 1 <= number <= newest:
+            raise NoPair(f"Version {number} does not exist. This page has {existing}")
+    if newest == 1:
+        raise NoPair("This page has only one saved version, so there is nothing to compare yet")
+    second = newest if to_number is None else to_number
+    first = second - 1 if from_number is None else from_number
+    if first == 0:
+        raise NoPair(f"No version comes before version 1. This page has {existing}")
+    if first == second:
+        raise NoPair(f"Both sides are version {first}. Choose two different ones. This page has {existing}")
+    older, newer = await session.scalars(
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id == document_id, DocumentVersion.version_no.in_((first, second)))
+        .order_by(DocumentVersion.version_no))
+    return canonical_url, older, newer
 
 
 def _visited_document(normalized_url: str):

@@ -1,0 +1,3 @@
+Text, under "Free plan"
+- The free plan allows 100 requests.
++ The free plan allows 200 requests.

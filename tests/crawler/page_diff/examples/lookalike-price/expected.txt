@@ -1,0 +1,3 @@
+Text, under "Guide"
+- Price: $10
++ Price: $12

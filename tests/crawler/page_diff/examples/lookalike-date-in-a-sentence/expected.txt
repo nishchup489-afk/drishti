@@ -1,0 +1,3 @@
+Text, under "Guide"
+- Support ends in 2026
++ Support ends in 2027

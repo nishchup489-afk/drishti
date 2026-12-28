@@ -1,0 +1,3 @@
+Text, under "Guide"
+- Copyright rules change in 2026
++ Copyright rules change in 2027
