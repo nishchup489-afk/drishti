@@ -14,6 +14,9 @@ WARC_MAX_FILE_BYTES = 1_000_000_000
 # A 304 is trusted until the last full download is this old (ADR-0059).
 FULL_DOWNLOAD_PERIOD = timedelta(days=15)
 
+# `drishti raw clean` may delete an original this long after a newer one replaced it (ADR-0060).
+REPLACED_ORIGINAL_PERIOD = timedelta(days=30)
+
 
 """
 batch size      = how many jobs can a worker claim in one database query. LIMITED BY HOW MANY SLOTS ARE FREE. def = 5

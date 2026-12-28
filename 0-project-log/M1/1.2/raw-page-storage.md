@@ -1,6 +1,6 @@
 # History 1.2 — Raw page storage
 
-December 27, 2026 · Status: writing, reading and damaged files are done. Deletion is open.
+December 28, 2026 · Status: writing, reading, damaged files and deletion are done. A storage interface with S3 is open.
 
 ## What was built
 
@@ -13,12 +13,15 @@ Every parsed page keeps its original response in a WARC file under `data/warc/`.
 
 5. `drishti raw show <url> [--at <date>]` prints the exact stored body. Damaged records give an error and never a wrong page. [Reader](../../../crawler/writer/raw_pages.py), [lookup](../../../crawler/raw_show.py)
 6. The worker checks the whole original before it sends validators. If the original is missing or damaged, the page is downloaded in full at once.
+7. `drishti raw clean` lists originals that were replaced at least 30 days ago. With `--apply` it deletes them and frees the space. A page's newest original always stays. **A deleted original cannot be shown or replayed again.** [Cleanup](../../../crawler/raw_clean.py)
 
 ## Measured result
 
 A documentation page of 115 KB takes 21 KB on disk, and an unchanged visit takes 1 KB. Writing takes about 1 ms. The planning estimate of 20 KB per page was close. At full load the crawler is about 5% slower. When politeness limits the speed, there is no difference.
 
 Checking an original of 92 KB before a conditional request takes 0.26 ms (median). In a recrawl at full load in which every page answered `304`, the crawler was about 2.5% slower, which is within the noise.
+
+Cleaning a file of 211 MB with 13,000 records freed 63 MB in 15 seconds. Nothing was lost when the command was killed 9 times while two crawlers ran.
 
 ## Cases that needed care
 
@@ -28,8 +31,13 @@ Checking an original of 92 KB before a conditional request takes 0.26 ms (median
 - **FastWARC accepts a cut-off gzip member.** The reader decompresses with zlib, which checks the length and the checksum.
 - **A revisit could refer to a damaged original.** The writer used to read only the original's headers. It now checks the body too.
 - **Windows PowerShell 5.1 rewrites redirected bytes.** `--output` saves the body directly.
+- **A file may still be in use.** A crawler locks the file it writes to, and the system drops the lock when the process ends. A record that is on disk but not saved in the database yet also keeps its file.
+- **A file without pointers is not always garbage.** It could belong to another database. A note beside the file names one deleted attempt, and the database must confirm it before anything is deleted.
+- **An original can be replaced by one that was deleted itself.** Its digest stays, so the 30 days still count from it.
 - **FastWARC's `write` returns the uncompressed size.** The length comes from the file.
 
 ## Migration
 
-Revision `4c1e7a9d2b60` adds five columns to `crawl_attempt` and two to `crawl_target`. All are nullable, so existing rows stay valid. `downgrade -1` drops the pointers but leaves the files.
+Revision `4c1e7a9d2b60` adds five columns to `crawl_attempt` and two to `crawl_target`. All are nullable, so existing rows stay valid. Its downgrade drops the pointers but leaves the files.
+
+Revision `b7d2c9e41f06` adds an index on `crawl_attempt.warc_file`. Restart running crawlers before the first cleanup, because older ones do not lock their file.
