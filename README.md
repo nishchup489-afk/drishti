@@ -224,6 +224,7 @@ Commands:
 | `crawler.worker.runner --balanced` | Run crawl workers with a [mode](#modes) |
 | `indexer.worker.runner --forever` | Run an indexing worker |
 | `poetry run drishti monitor` | Watch the crawl from a read-only terminal dashboard |
+| `poetry run drishti versions <url>` | List the [saved versions](#list-the-versions-of-a-page) of a page's text |
 | `poetry run drishti raw show <url>` | Show the [original response](#show-a-stored-page) of a crawled page |
 | `poetry run drishti raw clean` | List [replaced originals](#delete-replaced-originals) that can go; `--apply` deletes them |
 
@@ -232,6 +233,16 @@ Exported environment variables take precedence over the database settings in `co
 ### Monitor the crawl
 
 Open a second Wave terminal block at the repository root and run `poetry run drishti monitor`. It uses the same PostgreSQL settings as the crawler. See the [terminal monitor guide](docs/monitoring-and-telemetry/terminal-monitor.md) for keyboard shortcuts, options and metric definitions.
+
+### List the versions of a page
+
+When the text of a page changes, the crawler keeps the old text and saves the new one as the next version. All versions are kept.
+
+```bash
+poetry run drishti versions https://example.com/docs
+```
+
+The list shows the number, date and title of each version. It also says whether the server's original response is still `stored`. If so, pass the date to `drishti raw show --at` to read it. A version with the original `unknown` was saved before Drishti kept versions, and its date means that the page had this text by then. [ADR-0061](docs/document-writer/ADR-0061-keep-every-version-of-a-pages-text.md) has the details.
 
 ### Show a stored page
 

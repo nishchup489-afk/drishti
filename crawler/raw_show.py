@@ -30,7 +30,7 @@ def parse_at(value: str) -> datetime:
     return moment.astimezone(timezone.utc)
 
 
-def _utc_text(moment: datetime) -> str:
+def utc_text(moment: datetime) -> str:
     """Write a time in full, so that it can be passed back to --at."""
     return moment.astimezone(timezone.utc).replace(tzinfo=None).isoformat() + "Z"
 
@@ -66,7 +66,7 @@ async def find_visit(
             raise NoStoredPage(f"Drishti does not know this URL: {normalized_url}")
         if first is None:
             raise NoStoredPage(f"This URL is queued but was never visited: {normalized_url}")
-        raise NoStoredPage(f"No visit at or before that time. The first one was at {_utc_text(first)}")
+        raise NoStoredPage(f"No visit at or before that time. The first one was at {utc_text(first)}")
 
     if visit.warc_file is None:
         result = visit.outcome or "not finished"
@@ -77,17 +77,17 @@ async def find_visit(
             until.outerjoin(original, original.id == CrawlAttempt.warc_refers_to_id)
             .where(CrawlAttempt.warc_file.is_not(None),
                    or_(CrawlAttempt.warc_refers_to_id.is_(None), original.warc_file.is_not(None))))
-        hint = f"Try --at {_utc_text(older.started_at)}" if older else "No earlier visit has one either"
+        hint = f"Try --at {utc_text(older.started_at)}" if older else "No earlier visit has one either"
         # Only a cleanup clears the pointer and leaves the digest.
         state = "has no stored copy" if visit.payload_digest is None else "had a copy that is no longer stored"
-        raise NoStoredPage(f"The visit at {_utc_text(visit.started_at)} ({result}) {state}. {hint}")
+        raise NoStoredPage(f"The visit at {utc_text(visit.started_at)} ({result}) {state}. {hint}")
 
     if visit.warc_refers_to_id is None:
         return visit, visit
     source = await session.get(CrawlAttempt, visit.warc_refers_to_id)
     if source is None or source.warc_file is None:
         raise NoStoredPage(
-            f"The visit at {_utc_text(visit.started_at)} found the page unchanged, "
+            f"The visit at {utc_text(visit.started_at)} found the page unchanged, "
             "but the earlier copy it refers to is no longer stored"
         )
     return visit, source
@@ -130,10 +130,10 @@ def describe(answer: StoredResponse, body: bytes, visit: CrawlAttempt, source: C
     """Say which visit is shown, where its body comes from, and what the server answered."""
     origin = "this visit"
     if visit is not source:
-        origin = f"the visit at {_utc_text(source.started_at)} (attempt {source.id}); the page had not changed"
+        origin = f"the visit at {utc_text(source.started_at)} (attempt {source.id}); the page had not changed"
     return terminal_text("\n".join([
         f"URL:    {answer.url}",
-        f"Visit:  {_utc_text(visit.started_at)} (attempt {visit.id})",
+        f"Visit:  {utc_text(visit.started_at)} (attempt {visit.id})",
         f"Body:   {len(body):,} bytes from {origin}",
         f"Record: {visit.warc_file}, byte {visit.warc_offset}",
         "",

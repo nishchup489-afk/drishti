@@ -15,6 +15,7 @@ Each area below has an overview with its purpose, its rules and a list of its re
 | What happens when a page has not changed? | [Fetcher](fetcher/overview.md) |
 | What is stored for a page? | [Document persistence](document-writer/overview.md) |
 | How do I see the original response of a page? | [Show a stored page](../README.md#show-a-stored-page) |
+| How do I see the older versions of a page? | [List the versions of a page](../README.md#list-the-versions-of-a-page) |
 | What happens after a crash or a database restart? | [Worker lifecycle and recovery](worker-runtime/overview.md) |
 | What is done and what comes next? | [Checklist](../CHECKLIST.md) |
 
@@ -30,7 +31,7 @@ Each area below has an overview with its purpose, its rules and a list of its re
 | 6 | [Fetcher](fetcher/overview.md) | HTTP requests, size limits, unchanged pages |
 | 7 | [Parser](parser/overview.md) | HTML, sitemaps, feeds and JSON |
 | 8 | [Content processing](content-processing/overview.md) | Clean text, classification, fingerprints |
-| 9 | [Document persistence](document-writer/overview.md) | What is saved, removed pages |
+| 9 | [Document persistence](document-writer/overview.md) | What is saved, page versions, removed pages |
 
 Two areas cover the whole path: [worker lifecycle and recovery](worker-runtime/overview.md) and [monitoring and telemetry](monitoring-and-telemetry/overview.md).
 

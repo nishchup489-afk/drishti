@@ -10,13 +10,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import Text, and_, case, cast, column, func, or_, text, update, values
+from sqlalchemy import ARRAY, BigInteger, DateTime, Text, and_, bindparam, case, cast, column, func, literal, or_, select, text, true, update, values
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from db.models.document_version import DocumentVersion
 from db.models.documents import Document
-from crawler.processing import ProcessedDocument
+from crawler.processing import EXTRACTOR_VERSION, ProcessedDocument
 from crawler.records import Version
 
 # Feed entries and API records describe a page; they are not the page.
@@ -141,6 +142,11 @@ def _merged_provenance(incoming_provenance):
     return func.coalesce(Document.metadata_["acquisition_provenance"], legacy).op("||")(incoming_provenance)
 
 
+def _content_metadata(value):
+    """Metadata of the content itself, without who acquired it."""
+    return value.op("-")("acquisition_provenance").op("-")("content_source_id")
+
+
 def _upsert(rows: list[dict]):
     """One multi-row INSERT ... ON CONFLICT for documents with distinct URLs.
 
@@ -155,9 +161,6 @@ def _upsert(rows: list[dict]):
         func.jsonb_build_object("acquisition_provenance", provenance)
     )
 
-    def content_metadata(value):
-        return value.op("-")("acquisition_provenance").op("-")("content_source_id")
-
     # Compare actual persisted fields, not just the hash: author/metadata/date
     # can change even when the text hash stays identical. Sighting-only
     # changes do not invalidate index freshness.
@@ -169,7 +172,7 @@ def _upsert(rows: list[dict]):
         Document.body.is_distinct_from(incoming.body),
         Document.author.is_distinct_from(incoming.author),
         Document.published_at.is_distinct_from(incoming.published_at),
-        content_metadata(Document.metadata_).is_distinct_from(content_metadata(incoming_metadata)),
+        _content_metadata(Document.metadata_).is_distinct_from(_content_metadata(incoming_metadata)),
     )
 
     # A content write sets both timestamps to the same value. An unchanged
@@ -238,18 +241,56 @@ def _record_kept(rows: list[dict]):
     )
 
 
+def _add_versions():
+    """Copy each document that has a new text into document_version.
+
+    Run it after the upsert, as a statement of its own. The upsert holds the row
+    locks until commit, and a new statement sees what earlier writers committed, so
+    two writers never get the same number. A document whose newest version has the
+    same hash is skipped: only its author, a date or other metadata changed.
+    """
+    written = func.unnest(
+        bindparam("document_ids", type_=ARRAY(BigInteger)),
+        bindparam("fetch_times", type_=ARRAY(DateTime(timezone=True))),
+    ).table_valued(column("document_id", BigInteger), column("fetched_at", DateTime(timezone=True)),
+                   name="written").render_derived()
+    newest = (select(DocumentVersion.version_no, DocumentVersion.content_hash)
+              .where(DocumentVersion.document_id == Document.id)
+              .order_by(DocumentVersion.version_no.desc()).limit(1).lateral("newest"))
+    # The plain table, because a session treats the parameters of a mapped insert as rows.
+    return insert(DocumentVersion.metadata.tables["document_version"]).from_select(
+        ["document_id", "version_no", "fetched_at", "content_hash", "title", "description", "body",
+         "metadata", "extractor_version", "crawl_attempt_id"],
+        select(Document.id, func.coalesce(newest.c.version_no, 0) + 1, written.c.fetched_at,
+               Document.content_hash, Document.title, Document.description, Document.body,
+               _content_metadata(Document.metadata_), literal(EXTRACTOR_VERSION),
+               bindparam("attempt_id", type_=BigInteger))
+        .select_from(written)
+        .join(Document, Document.id == written.c.document_id)
+        .outerjoin(newest, true())
+        .where(newest.c.content_hash.is_distinct_from(Document.content_hash)),
+    )
+
+
+# Built once, because building it for every page takes longer than running it.
+_ADD_VERSIONS = _add_versions()
+
+
 async def store_documents(
     session: AsyncSession,
     documents: Sequence[Version | ProcessedDocument],
     *,
     source_id: int,
     crawl_target_id: int,
+    crawl_attempt_id: int | None = None,
 ) -> list[DocumentWriteResult]:
     """Insert new documents, or refresh existing ones with the same URL.
 
     Results are in input order. One upsert, plus one UPDATE if any content was
     kept, writes every document with a distinct URL. A URL repeated in the batch
-    is written in a later round, so it sees the earlier write as before.
+    is written in a later round, so it sees the earlier write as before. A round
+    that changed something takes one more statement, which saves the new versions.
+    crawl_attempt_id is the visit that brought these documents, if known.
 
     - last_seen_at is refreshed on every successful observation.
     - updated_at changes only if stored document data actually changed.
@@ -272,6 +313,12 @@ async def store_documents(
         rows = {checked[index].canonical_url: _row(checked[index], source_id, crawl_target_id)
                 for index in current}
         written = {row.canonical_url: row for row in await session.execute(_upsert(list(rows.values())))}
+        changed = [(written[url].id, checked[index].fetched_at) for index in current
+                   if (url := checked[index].canonical_url) in written and written[url].content_changed]
+        if changed:
+            document_ids, fetch_times = zip(*changed)
+            await session.execute(_ADD_VERSIONS, {
+                "document_ids": document_ids, "fetch_times": fetch_times, "attempt_id": crawl_attempt_id})
         kept_rows = [row for url, row in rows.items() if url not in written]
         kept = {}
         if kept_rows:

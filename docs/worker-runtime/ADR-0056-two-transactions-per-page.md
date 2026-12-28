@@ -118,7 +118,8 @@ they record.
 `test_write_path_round_trips_per_page` in
 `tests/crawler/worker/test_postgres_pipeline.py` counts BEGINs and statements
 on a real PostgreSQL run of one page with one document and four links, and
-asserts 2 transactions and at most 15 statements. Before: 5 transactions, 25
+asserts 2 transactions and at most 15 statements (16 for a page whose text is new,
+since [ADR-0061](../document-writer/ADR-0061-keep-every-version-of-a-pages-text.md)). Before: 5 transactions, 25
 statements. The full suite (772 tests, plus 9 writer database tests) passed
 with `TEST_DATABASE_URL` set. Throughput on the 0.3 benchmark has not been
 re-measured; do not infer a pages/hour gain from statement counts alone.

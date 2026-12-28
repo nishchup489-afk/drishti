@@ -1381,8 +1381,21 @@ def test_write_path_round_trips_per_page(monkeypatch):
                     print(f"{kind:6} {sql}")
                 print("statements:", sum(k == "SQL" for k, _ in log), "transactions:", sum(k == "BEGIN" for k, _ in log))
             # Before 0.6: 5 transactions and 25 statements for this page.
-            # Now: attempt start and finalize only (ADR-0056).
+            # Now: attempt start and finalize only (ADR-0056). One statement saves
+            # the page version (ADR-0061).
             assert sum(kind == "BEGIN" for kind, _ in log) == 2
+            assert sum(kind == "SQL" for kind, _ in log) <= 16
+            assert sum("document_version" in sql for _, sql in log) == 1
+
+            target = await _claim_specific_url(factory, source_id, url)
+            log, stop = _record_round_trips(factory.kw["bind"])
+            try:
+                await process_job(target, session_factory=factory,
+                                  politeness_manager=PolitenessManager(min_interval_seconds=0))
+            finally:
+                stop()
+            # An unchanged page does not touch the versions at all.
             assert sum(kind == "SQL" for kind, _ in log) <= 15
+            assert not any("document_version" in sql for _, sql in log)
 
     asyncio.run(run())
