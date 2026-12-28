@@ -10,8 +10,10 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+import typer.testing
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from warcio.archiveiterator import ArchiveIterator
 
 from crawler import monitor, raw_clean
@@ -189,18 +191,21 @@ async def test_the_30_days_start_when_the_newer_original_was_stored(history, age
     assert await history.check_every_pointer() == ({second.id} if goes else {first.id, second.id})
 
 
-async def test_exactly_30_days_is_enough(history, monkeypatch):
+@pytest.mark.parametrize(("age", "goes"), [
+    (timedelta(days=30), True), (timedelta(days=30) - timedelta(microseconds=1), False),
+], ids=["exactly-30-days", "one-microsecond-less"])
+async def test_exactly_30_days_is_enough(history, monkeypatch, age, goes):
     first = await history.visit()
     second = await history.visit()
     history.close()
-    async with history.site.factory() as session, session.begin():
-        # now() stands still inside one transaction, so the edge can be hit exactly.
-        for age, expected in ((timedelta(days=30), True), (timedelta(days=30) - timedelta(microseconds=1), False)):
-            (await session.get(CrawlAttempt, second.id)).finished_at = func.now() - age
-            (await session.get(CrawlAttempt, second.id)).started_at = func.now() - age
-            await session.flush()
-            assert await session.scalar(
-                select(raw_clean._is_removable()).where(CrawlAttempt.id == first.id)) is expected
+    async with history.site.factory.kw["bind"].connect() as connection, connection.begin():
+        # now() stands still inside one transaction. Sessions on this connection only
+        # make savepoints in it, so the cleanup sees the same now() and the edge is exact.
+        monkeypatch.setattr(history.site, "factory", async_sessionmaker(
+            connection, expire_on_commit=False, join_transaction_mode="create_savepoint"))
+        await history.site.set_attempt(second, started_at=func.now() - age, finished_at=func.now() - age)
+        await history.clean()
+        assert await history.check_every_pointer() == ({second.id} if goes else {first.id, second.id})
 
 
 async def test_newest_original_stays_whatever_its_age(history):
@@ -644,8 +649,20 @@ async def test_command_output(history, raw_command):
 @pytest.mark.parametrize(("count", "text"), [
     (999, "999 bytes"), (1_500, "1.5 KB"), (2_000_000, "2.0 MB"), (3_100_000_000, "3.1 GB"),
 ])
-def test_sizes_are_readable(count, text):
-    assert monitor._size(count) == text
+def test_sizes_are_readable(monkeypatch, tmp_path, count, text):
+    async def clean(session_factory, directory, *, apply):
+        yield raw_clean.FileResult("a.warc.gz", 1, size=count, freed=count)
+
+    async def dispose():
+        pass
+
+    monkeypatch.setattr(monitor, "clean_raw", clean)
+    monkeypatch.setattr(monitor, "engine", SimpleNamespace(dispose=dispose))
+    monkeypatch.setattr(monitor, "WARC_DIRECTORY", tmp_path)
+    result = typer.testing.CliRunner().invoke(monitor.app, ["raw", "clean"])
+    assert result.exit_code == 0, result.output
+    assert f"frees {text} of {text}\n" in result.stdout
+    assert f"and free {text}. " in result.stdout
 
 
 async def test_missing_folder(history, raw_command, monkeypatch, tmp_path):
