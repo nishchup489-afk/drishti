@@ -225,6 +225,7 @@ Commands:
 | `indexer.worker.runner --forever` | Run an indexing worker |
 | `poetry run drishti monitor` | Watch the crawl from a read-only terminal dashboard |
 | `poetry run drishti raw show <url>` | Show the [original response](#show-a-stored-page) of a crawled page |
+| `poetry run drishti raw clean` | List [replaced originals](#delete-replaced-originals) that can go; `--apply` deletes them |
 
 Exported environment variables take precedence over the database settings in `config/.env`.
 
@@ -245,6 +246,19 @@ poetry run drishti raw show https://example.com/docs --output page.html  # save 
 The page body goes to stdout. The visit and the response headers go to stderr. If the page had not changed at that visit, the command says which earlier visit the body comes from. It checks the record first, and a missing or damaged one gives an error and exit code 1. In Windows PowerShell 5.1, use `--output` instead of `>`, because a redirect there changes the bytes.
 
 Treat `data/warc/` as private, because responses can hold cookies. Back it up together with the database. [ADR-0060](docs/document-writer/ADR-0060-raw-responses-in-warc-files.md) has the details.
+
+### Delete replaced originals
+
+When a page changes, its new original replaces the old one. The old one can go 30 days later:
+
+```bash
+poetry run drishti raw clean          # preview: what would go, and how much space it frees
+poetry run drishti raw clean --apply  # delete
+```
+
+**A deleted original cannot be shown or replayed again.** A page's newest original always stays, whatever its age. So does the original of a page that has not changed.
+
+You can run it while crawlers run. It skips files they still use and says why. If it is interrupted, run it again with `--apply`. Before the first cleanup, restart crawlers that were started with an older version.
 
 ### Modes
 
