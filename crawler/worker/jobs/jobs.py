@@ -181,6 +181,7 @@ async def process_job(
     started = time.perf_counter()
     source_id = target.source_id
     target_id = target.id
+    writer = raw_writer or _raw_writer
     lease = target.lease_until
 
     # Step 1: Verify the claim and fetch the owning source's configuration.
@@ -282,6 +283,14 @@ async def process_job(
                 politeness_manager=politeness_manager,
             )
 
+            # A 304 is useless if our copy is gone, so check the copy before asking.
+            if (
+                original is not None and (if_none_match or if_modified_since)
+                and not await asyncio.to_thread(writer.can_read, original)
+            ):
+                logger.warning("Downloading the page in full: target_id=%s", target_id)
+                original = if_none_match = if_modified_since = None
+
             # Each robots_cache read or write commits on its own, so no database
             # connection is ever held while waiting on a remote server.
             fetch_started = time.perf_counter()
@@ -362,7 +371,7 @@ async def process_job(
             if response_plan.parseable or http_status == 304:
                 # Outside any transaction, so a replayed finalize cannot write it twice.
                 stage = "store"
-                raw = await asyncio.to_thread((raw_writer or _raw_writer).write, fetched, original)
+                raw = await asyncio.to_thread(writer.write, fetched, original)
             if parsed is not None and processed is not None:
                 if len(new_targets) > max_links:
                     new_targets, overflow = new_targets[:max_links], new_targets[max_links:]

@@ -3,8 +3,9 @@
 Usage (from the repository root), with a folder of saved response bodies, one per file:
     python tests/benchmarks/bench_raw_pages.py path/to/bodies
 
-Each body is written as an original and then answered with a 304. Everything goes
-to a temporary folder that is removed at the end; the bodies are only read.
+Each body is written as an original, checked as before a conditional request, and
+then answered with a 304. Everything goes to a temporary folder that is removed at
+the end; the bodies are only read.
 """
 import argparse
 import json
@@ -43,6 +44,7 @@ def main() -> None:
         return fetch_result(RobotsDecision.ALLOW, "Fetched", url, url, status_code=status, headers=HEADERS, body=body)
 
     measured = {"original": [], "revisit": []}
+    checks = []
     with tempfile.TemporaryDirectory() as folder:
         writer = RawPageWriter(Path(folder))
 
@@ -57,6 +59,9 @@ def main() -> None:
         for _ in range(args.rounds):
             for number, body in enumerate(bodies):
                 original = store("original", answer(number, 200, body), None)
+                started = time.perf_counter()
+                assert writer.can_read(original)
+                checks.append((time.perf_counter() - started) * 1000)
                 store("revisit", answer(number, 304, b""), original)
         writer.close()
 
@@ -67,6 +72,9 @@ def main() -> None:
         report[kind] = {"bytes_per_page": round(statistics.mean(sizes)), "bytes_median": round(statistics.median(sizes)),
                         "write_ms_mean": round(statistics.mean(times), 2), "write_ms_median": round(statistics.median(times), 2),
                         "write_ms_p95": round(times[int(len(times) * 0.95)], 2)}
+    checks.sort()
+    report["check_original"] = {"ms_mean": round(statistics.mean(checks), 2), "ms_median": round(statistics.median(checks), 2),
+                                "ms_p95": round(checks[int(len(checks) * 0.95)], 2), "ms_max": round(checks[-1], 2)}
     print(json.dumps(report, indent=2))
 
 

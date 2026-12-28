@@ -1,10 +1,12 @@
 # Execution plan: every stored page can be traced to the exact response it came from
 
-This plan follows PLAN.md at the repository root. It is a living document. It covers the write side of checklist 1.2. Reading records back from the command line, deleting old ones and handling damaged files are a later change, called A2 below.
+This plan follows PLAN.md at the repository root. It is a living document. It covers checklist 1.2 except retention. The write side came first (A1). Reading from the command line and damaged files followed as part 1 of A2. Deleting replaced originals is part 2 of A2 and is not covered here.
 
 ## Purpose / Big Picture
 
 After this change a crawl saves the original HTTP response of every parsed page in a WARC file under `data/warc/`, and the database says where. WARC is the standard file format for web archives: a file of records, each with its own headers and an HTTP message. See it by running `poetry run pytest tests/crawler/worker/test_raw_storage.py -q`, which crawls a fake page through the real worker job and reads the exact bytes back through the stored pointer.
+
+After A2 part 1, `poetry run drishti raw show <url>` prints the stored body of a crawled page, and a page whose stored original is missing or damaged is downloaded in full at its next visit.
 
 ## Progress
 
@@ -17,6 +19,11 @@ After this change a crawl saves the original HTTP response of every parsed page 
 - [x] (2026-12-27) Measurements.
 - [x] (2026-12-27) ADR-0060, overviews, checklist, project log.
 - [x] (2026-12-27) Ruff, Pyright, migration cycle, `pip-audit`, full suites, review of the diff.
+- [x] (2026-12-27 05:10Z) A2 part 1: reader with full checks, `read_raw_record`.
+- [x] (2026-12-27 05:20Z) A2 part 1: `drishti raw show`.
+- [x] (2026-12-27 05:25Z) A2 part 1: check of the original before validators are sent.
+- [x] (2026-12-27) A2 part 1: tests, measurements, documents, full suites, review of the diff.
+- [ ] A2 part 2: delete replaced originals after 30 days.
 
 ## Surprises & Discoveries
 
@@ -31,7 +38,26 @@ After this change a crawl saves the original HTTP response of every parsed page 
 - Observation: at full load, throughput fell by about 5%. When politeness limits the speed, it did not change.
   Evidence: the tables in ADR-0060.
 
+- Observation: FastWARC reads a gzip member whose last bytes are missing without an error.
+  Evidence: a prototype cut 10 bytes from a member. FastWARC returned the page; `zlib.decompressobj` never reported the end of the member.
+- Observation: the write side checked only the headers of an original, so a `304` could be recorded against a damaged body.
+  Evidence: `test_identical_page_is_stored_again_when_the_body_of_its_original_is_damaged` covers the corrected behavior.
+- Observation: checking a whole original is cheap.
+  Evidence: median 0.26 ms for pages of 92 KB on average. The table is in ADR-0060.
+- Observation: Windows PowerShell 5.1 decodes and re-encodes the output of a program that is redirected with `>`.
+  Evidence: a 173-byte body became 352 bytes of UTF-16 on the development machine.
+
 ## Decision Log
+
+- Decision: check the whole original before each conditional request, instead of a cheaper check or a column that marks damage.
+  Rationale: the check costs well under 1 ms, finds every kind of damage at once and needs no schema change.
+  Date/Author: 2026-12-27.
+- Decision: a visit without a stored copy, such as a failed one, is an error in `raw show`. The error names the newest earlier visit that has a copy.
+  Rationale: silently showing an older visit would answer another question than the one asked.
+  Date/Author: 2026-12-27.
+- Decision: add `--output`.
+  Rationale: without it, the exact bytes cannot be saved from Windows PowerShell 5.1.
+  Date/Author: 2026-12-27.
 
 - Decision: store the pointer on `crawl_attempt`, the newest original and the last full download on `crawl_target`.
   Rationale: recorded in `docs/document-writer/ADR-0060-raw-responses-in-warc-files.md`.
@@ -45,7 +71,7 @@ After this change a crawl saves the original HTTP response of every parsed page 
 
 ## Outcomes & Retrospective
 
-Every parsed page now leads to its exact response, and a wrong `304` can hide a change for at most 15 days. A 115 KB page takes 21 KB on disk. The planning estimate of 20 KB was close. Reading from the command line, deletion after 30 days and repair of damaged files remain for A2. ADR-0060 holds the contract they need.
+Every parsed page now leads to its exact response, and a wrong `304` can hide a change for at most 15 days. A 115 KB page takes 21 KB on disk. The planning estimate of 20 KB was close. Any stored visit can be read back with one command, and a damaged original replaces itself at the next visit. Deletion after 30 days remains for A2 part 2. ADR-0060 holds the contract it needs.
 
 ## Context and Orientation
 
@@ -69,6 +95,8 @@ In `process_job`, read the original with the claim, apply the 15-day rule, and w
 
 Constants go in `config/crawler.py`. No settings.
 
+For A2 part 1, add `read_raw_record` to `crawler/writer/raw_pages.py` and use it in `RawPageWriter` as well. `process_job` calls `RawPageWriter.can_read` after its first transaction and before the request, only when it would send validators. `crawler/raw_show.py` finds the visit and formats the output, and `crawler/monitor.py`, which owns the `drishti` command, registers `raw show`.
+
 ## Concrete Steps
 
 Working directory: repository root. The database must be disposable and have `test` in its name.
@@ -81,7 +109,7 @@ Working directory: repository root. The database must be disposable and have `te
 
 ## Validation and Acceptance
 
-Given a page whose response repeats a header, the crawl stores a record whose body and headers equal what the server sent. A `304` and an identical `200` store a `revisit` that leads to that record. A write failure stores no document and leaves the target due for a retry. The tests named above fail before the change and pass after. `test_write_path_round_trips_per_page` still counts 2 transactions and at most 15 statements. Ruff is clean, Pyright reports at most 41 errors, and `alembic upgrade head`, `downgrade -1`, `upgrade head` and `check` pass. A skipped database test is not acceptance.
+Given a page whose response repeats a header, the crawl stores a record whose body and headers equal what the server sent. A `304` and an identical `200` store a `revisit` that leads to that record. A write failure stores no document and leaves the target due for a retry. `drishti raw show` returns the same bytes, and reports a missing, cut-off, corrupt or mismatched record with exit code 1. The tests named above fail before the change and pass after. `test_write_path_round_trips_per_page` still counts 2 transactions and at most 15 statements. Ruff is clean, Pyright reports at most 41 errors, and `alembic upgrade head`, `downgrade -1`, `upgrade head` and `check` pass. A skipped database test is not acceptance.
 
 ## Idempotence and Recovery
 
@@ -96,6 +124,11 @@ In `crawler/writer/raw_pages.py`:
     class RawPageWriter:
         def __init__(self, directory: Path, *, max_file_bytes: int = WARC_MAX_FILE_BYTES) -> None: ...
         def write(self, fetched: FetchRecord, original: RawRecord | None) -> RawRecord | None: ...
+        def can_read(self, original: RawRecord) -> bool: ...
         def close(self) -> None: ...
 
+    def read_raw_record(directory: Path, pointer: RawRecord) -> StoredResponse: ...
+
 It belongs in `crawler/writer` because that package owns what a crawl persists. It never touches the database.
+
+Revision note (2026-12-27): added A2 part 1, reading and damaged files, because it completes the same checklist item and uses the same contract.

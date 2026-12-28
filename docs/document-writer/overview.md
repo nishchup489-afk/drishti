@@ -4,13 +4,14 @@ Area: crawler · Status: active
 
 ## Purpose
 
-Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk (ADR-0060).
+Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back (ADR-0060).
 
 Reviewed against `facd333` on 2026-11-02. “Active” means implementation exists, not that it is integrated into every caller or production-verified.
 
 ## Code
 
 - [`crawler/writer/raw_pages.py`](../../crawler/writer/raw_pages.py)
+- [`crawler/raw_show.py`](../../crawler/raw_show.py)
 - [`crawler/src/crawler/writer`](../../../crawler/src/crawler/writer)
 - [`crawler/src/crawler/worker/jobs/utility.py`](../../../crawler/src/crawler/worker/jobs/utility.py)
 
@@ -48,6 +49,8 @@ The identified decisions for this feature are indexed above. Record new decision
 - Do not delete or overwrite a page's newest original.
 - Do not write a WARC record inside a transaction or inside the replayable finalize.
 - Do not append to a WARC file that another process created.
+- Read records only through `read_raw_record`, and never return a record that failed a check.
+- Do not send validators before the whole original was checked.
 - Do not log header values or bodies, and do not publish `data/warc/`. The files can hold cookies.
 - Do not store a header that claims an encoding or length the stored body does not have.
 - Keep removal and revival semantics covered by persistence tests.

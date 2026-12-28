@@ -8,6 +8,7 @@ import sys
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -25,9 +26,14 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Label, Static
 from textual.worker import Worker
 
+from config.crawler import WARC_DIRECTORY
+from crawler.frontier.urls import normalize_url
+from crawler.raw_show import NoStoredPage, describe, find_visit, parse_at, read_visit, terminal_text
 from crawler.worker.monitoring import completed_last_five_minutes, inspect_attempt, worker_statuses
 from crawler.worker.reporting import frontier_counts, recent_failed_attempts
+from crawler.writer.raw_pages import RawRecordError
 from db.core.session import SessionFactory, engine
+from db.models.crawl_attempt import CrawlAttempt
 
 
 QUERY_ERRORS = (OSError, SQLAlchemyError, PostgresError)
@@ -293,6 +299,16 @@ def print_snapshot(snapshot: Snapshot, source_id: int | None) -> None:
         console.print(table)
 
 
+async def _load_visit(normalized_url: str, at: datetime | None) -> tuple[CrawlAttempt, CrawlAttempt]:
+    # SQL logging goes to stdout, which belongs to the page body.
+    engine.echo = False
+    try:
+        async with read_only_session() as session:
+            return await find_visit(session, normalized_url, at)
+    finally:
+        await engine.dispose()
+
+
 async def run_monitor(refresh: int, source_id: int | None, once: bool) -> None:
     engine.echo = False
     try:
@@ -304,7 +320,10 @@ async def run_monitor(refresh: int, source_id: int | None, once: bool) -> None:
         await engine.dispose()
 
 
+_LOOP_FACTORY = asyncio.SelectorEventLoop if sys.platform == "win32" else None
 app = typer.Typer(name="drishti", no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
+_raw_app = typer.Typer(no_args_is_help=True, help="Read the stored original responses.")
+app.add_typer(_raw_app, name="raw")
 
 
 @app.callback()
@@ -319,9 +338,53 @@ def monitor(
     once: Annotated[bool, typer.Option("--once", help="Print one snapshot and exit.")] = False,
 ) -> None:
     """Watch the crawler in a read-only terminal dashboard."""
-    loop_factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
     try:
-        asyncio.run(run_monitor(refresh, source_id, once), loop_factory=loop_factory)
+        asyncio.run(run_monitor(refresh, source_id, once), loop_factory=_LOOP_FACTORY)
     except QUERY_ERRORS as error:
         Console(stderr=True).print(database_error(error), markup=False)
         raise typer.Exit(1) from None
+
+
+def _fail(message: str) -> typer.Exit:
+    typer.echo(f"Error: {message}", err=True)
+    return typer.Exit(1)
+
+
+@_raw_app.command()
+def show(
+    url: Annotated[str, typer.Argument(help="Page URL.")],
+    at: Annotated[str | None, typer.Option(
+        help="Show the newest visit at or before this date (the whole day) or timestamp, in UTC.")] = None,
+    output: Annotated[Path | None, typer.Option(
+        "--output", "-o", help="Save the body to this new file. Windows PowerShell changes the bytes of a > redirect.")] = None,
+) -> None:
+    """Print the stored body of a page. Details and response headers go to stderr."""
+    try:
+        moment = None if at is None else parse_at(at)
+    except (ValueError, OverflowError):
+        raise typer.BadParameter("Use a date like 2026-12-27 or a timestamp like 2026-12-27T08:30:00Z",
+                                 param_hint="--at") from None
+    try:
+        normalized_url = normalize_url(url)
+    except ValueError as error:
+        raise typer.BadParameter(str(error), param_hint="URL") from None
+    try:
+        visit, source = asyncio.run(_load_visit(normalized_url, moment), loop_factory=_LOOP_FACTORY)
+        answer, body = read_visit(WARC_DIRECTORY, visit, source)
+    except (NoStoredPage, RawRecordError) as error:
+        raise _fail(str(error)) from None
+    except QUERY_ERRORS as error:
+        raise _fail(database_error(error)) from None
+
+    typer.echo(describe(answer, body, visit, source) + "\n", err=True)
+    if output is not None:
+        try:
+            with open(output, "xb") as file:
+                file.write(body)
+        except OSError as error:
+            raise _fail(f"Cannot write {output}: {error.strerror}") from None
+    elif sys.stdout.isatty():
+        typer.echo(terminal_text(body))
+    else:
+        sys.stdout.buffer.write(body)
+        sys.stdout.flush()

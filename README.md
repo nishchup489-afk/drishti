@@ -224,12 +224,27 @@ Commands:
 | `crawler.worker.runner --balanced` | Run crawl workers with a [mode](#modes) |
 | `indexer.worker.runner --forever` | Run an indexing worker |
 | `poetry run drishti monitor` | Watch the crawl from a read-only terminal dashboard |
+| `poetry run drishti raw show <url>` | Show the [original response](#show-a-stored-page) of a crawled page |
 
 Exported environment variables take precedence over the database settings in `config/.env`.
 
 ### Monitor the crawl
 
 Open a second Wave terminal block at the repository root and run `poetry run drishti monitor`. It uses the same PostgreSQL settings as the crawler. See the [terminal monitor guide](docs/monitoring-and-telemetry/terminal-monitor.md) for keyboard shortcuts, options and metric definitions.
+
+### Show a stored page
+
+The crawler keeps the original response of every parsed page in WARC files under `data/warc/`. `drishti raw show` reads one back:
+
+```bash
+poetry run drishti raw show https://example.com/docs                     # newest visit
+poetry run drishti raw show https://example.com/docs --at 2026-12-27     # newest visit up to the end of that day, UTC
+poetry run drishti raw show https://example.com/docs --output page.html  # save the exact bytes to a new file
+```
+
+The page body goes to stdout. The visit and the response headers go to stderr. If the page had not changed at that visit, the command says which earlier visit the body comes from. It checks the record first, and a missing or damaged one gives an error and exit code 1. In Windows PowerShell 5.1, use `--output` instead of `>`, because a redirect there changes the bytes.
+
+Treat `data/warc/` as private, because responses can hold cookies. Back it up together with the database. [ADR-0060](docs/document-writer/ADR-0060-raw-responses-in-warc-files.md) has the details.
 
 ### Modes
 

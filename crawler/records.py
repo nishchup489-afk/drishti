@@ -143,6 +143,18 @@ class RawRecord(_Record):
     revisit: bool = False
 
 
+class StoredResponse(_Record):
+    """One response read back from a WARC file and checked."""
+
+    record_id: str
+    url: str
+    warc_date: str
+    # Status line and headers as stored, without the blank line that ends them.
+    head: bytes
+    # Empty for a revisit, whose body is in its original.
+    body: bytes
+
+
 class ParsedDocument(_Record):
     """One extracted document before normalization and classification."""
 
