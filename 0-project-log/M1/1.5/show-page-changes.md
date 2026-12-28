@@ -1,0 +1,31 @@
+# History 1.5 — Show what changed on a page
+
+December 28, 2026 · Status: part 1 done, part 2 open.
+
+## What was built
+
+`drishti diff <url>` shows what changed between two saved versions of a page and leaves out noise. [ADR-0062](../../../docs/document-writer/ADR-0062-show-changes-and-hide-only-certain-noise.md) has the rules and the reasons.
+
+1. The comparison goes line by line. Each change has a kind (heading, code, table or text) and the heading above it. [Comparison](../../../crawler/page_diff.py)
+2. Five kinds of noise are hidden: last updated date, publication date, copyright year, view or comment count, and spacing. The output always says how many changes were hidden and why. [Rules](../../../crawler/page_noise.py)
+3. `--from` and `--to` choose the versions. `--all` shows the noise too. [Command](../../../crawler/monitor.py)
+4. Pairs of example pages are plain files, and a new folder is a new test. [How to add one](../../../tests/crawler/page_diff/README.md)
+
+Nothing is stored, and the crawler works as before. There is no execution plan, because the change stays in one package and adds no table.
+
+## What is open
+
+The `change` table, filled while crawling, comes after the rules were tried on real pages. They decide what will be recorded, so they should be right first.
+
+## Measured result
+
+A typical page takes 4 ms and a page of 216 KB takes 86 ms.
+
+## Cases that needed care
+
+- **Equal lines made `difflib` very slow.** A page of 3,000 equal lines took three minutes. With a limit on the pairs it looks at, it takes 0.02 seconds.
+- **A table can look like noise.** `1,000 views` in a price table is a limit, not a counter. Dates and counts in tables are always shown.
+- **A version number can look like a date.** `2026.05.03` is shown.
+- **A list of contents repeats the headings.** The last place that fits is taken as the heading.
+- **Bold text in a heading changes the saved heading but no line.** The command says so instead of claiming that both versions are the same.
+- **Windows failed on an emoji in a pipe.** `drishti diff` writes UTF-8 to a file or pipe. `drishti versions` still fails there.

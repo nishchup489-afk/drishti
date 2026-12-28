@@ -225,6 +225,7 @@ Commands:
 | `indexer.worker.runner --forever` | Run an indexing worker |
 | `poetry run drishti monitor` | Watch the crawl from a read-only terminal dashboard |
 | `poetry run drishti versions <url>` | List the [saved versions](#list-the-versions-of-a-page) of a page's text |
+| `poetry run drishti diff <url>` | Show [what changed](#show-what-changed-on-a-page) between two versions |
 | `poetry run drishti raw show <url>` | Show the [original response](#show-a-stored-page) of a crawled page |
 | `poetry run drishti raw clean` | List [replaced originals](#delete-replaced-originals) that can go; `--apply` deletes them |
 
@@ -243,6 +244,25 @@ poetry run drishti versions https://example.com/docs
 ```
 
 The list shows the number, date and title of each version. It also says whether the server's original response is still `stored`. If so, pass the date to `drishti raw show --at` to read it. A version with the original `unknown` was saved before Drishti kept versions, and its date means that the page had this text by then. [ADR-0061](docs/document-writer/ADR-0061-keep-every-version-of-a-pages-text.md) has the details.
+
+### Show what changed on a page
+
+`drishti diff` compares the newest version of a page with the one before it:
+
+```text
+> poetry run drishti diff https://example.com/prices
+URL:  https://example.com/prices
+From: version 2, 2026-12-27T08:30:00Z
+To:   version 3, 2026-12-28T08:30:00Z
+
+Table, under "Plans"
+- Pro | $20
++ Pro | $25
+
+2 small changes hidden: last updated date, view or comment count. Add --all to see them.
+```
+
+`-` marks a removed line and `+` an added one. Choose other versions with `--from 1 --to 3`. The older one always comes first. Small changes without meaning are hidden, but always counted, and `--all` shows them. If a hidden change was important, or shown noise annoys you, [add the page as an example](tests/crawler/page_diff/README.md). [ADR-0062](docs/document-writer/ADR-0062-show-changes-and-hide-only-certain-noise.md) has the rules.
 
 ### Show a stored page
 
