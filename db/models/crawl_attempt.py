@@ -59,6 +59,12 @@ class CrawlAttempt(Base):
             "crawl_target_id",
             "started_at",
         ),
+        # Finds all records of one WARC file, for `drishti raw clean`
+        Index(
+            "ix_crawl_attempt_warc_file",
+            "warc_file",
+            postgresql_where=text("warc_file IS NOT NULL"),
+        ),
     )
 
     # Unique attempt ID
