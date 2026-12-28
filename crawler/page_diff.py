@@ -11,7 +11,7 @@ from crawler.page_noise import cut_noise, noise_names
 from crawler.raw_show import utc_text
 from db.models.document_version import DocumentVersion
 
-# How many pairs of equal lines difflib may look at in one pass. See _too_frequent.
+# How many pairs of equal lines difflib may look at in one pass. See too_frequent.
 _MAX_PAIRS = 100_000
 
 
@@ -167,7 +167,7 @@ def _in_table(before: str, line: str, after: str) -> bool:
 def _compare(old: list[_Line], new: list[_Line]) -> list[Change]:
     changes = []
     old_keys, new_keys = [line.key for line in old], [line.key for line in new]
-    matcher = SequenceMatcher(_too_frequent(old_keys, new_keys).__contains__, old_keys, new_keys, autojunk=False)
+    matcher = SequenceMatcher(too_frequent(old_keys, new_keys, _MAX_PAIRS).__contains__, old_keys, new_keys, autojunk=False)
     for tag, old_start, old_end, new_start, new_end in matcher.get_opcodes():
         before, after = old[old_start:old_end], new[new_start:new_end]
         if tag == "equal":
@@ -180,8 +180,8 @@ def _compare(old: list[_Line], new: list[_Line]) -> list[Change]:
     return changes
 
 
-def _too_frequent(old: list[str], new: list[str]) -> set[str]:
-    """Return the lines that difflib must not start a match with, so that it stays fast.
+def too_frequent(old: list[str], new: list[str], max_pairs: int) -> set[str]:
+    """Return the lines or words that difflib must not start a match with, so that it stays fast.
 
     difflib tries every pair of equal lines again after each match, which takes minutes if
     one line occurs thousands of times. These lines still match next to another match.
@@ -192,7 +192,7 @@ def _too_frequent(old: list[str], new: list[str]) -> set[str]:
     total = sum(pairs.values())
     frequent = set()
     for line in sorted(pairs, key=pairs.__getitem__, reverse=True):
-        if total <= _MAX_PAIRS:
+        if total <= max_pairs:
             break
         frequent.add(line)
         total -= pairs[line]
@@ -247,32 +247,52 @@ def _change_lines(change: Change) -> list[str]:
     return ["", place, *(f"- {line}" for line in change.removed), *(f"+ {line}" for line in change.added)]
 
 
-def diff_text(canonical_url: str, old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> str:
-    """Write what changed between two versions as text. Noise is counted, and shown only with show_all."""
-    lines = [f"URL:  {canonical_url}", *(f"{name} version {version.version_no}, {utc_text(version.fetched_at)}"
-                                         for name, version in (("From:", old), ("To:  ", new)))]
+@dataclass(frozen=True, slots=True)
+class Comparison:
+    """What two versions of a page differ in, and the sentences that explain it."""
+
+    changes: list[Change]
+    # Says that Drishti may have changed instead of the page. Empty if it did not.
+    note: tuple[str, ...]
+    # Says what else to know about the result, below the changes
+    closing: tuple[str, ...]
+
+
+def compare_versions(old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> Comparison:
+    """Compare two versions. Without show_all, the closing says that noise is hidden."""
+    note = ()
+    doubt = "A difference may come from Drishti and not from the page."
     if None in (old.extractor_version, new.extractor_version):
-        lines += ["", "Note: Drishti does not know if it read both versions in the same way.",
-                  "A difference may come from Drishti and not from the page."]
+        note = ("Note: Drishti does not know if it read both versions in the same way.", doubt)
     elif old.extractor_version != new.extractor_version:
-        lines += ["", "Note: the way Drishti reads pages changed between these two versions.",
-                  "A difference may come from Drishti and not from the page."]
+        note = ("Note: the way Drishti reads pages changed between these two versions.", doubt)
 
     before, after = _text_of(old), _text_of(new)
     changes = compare_texts(before, after)
     noise = [change for change in changes if change.noise]
-    for change in changes:
-        if show_all or not change.noise:
-            lines += _change_lines(change)
-    lines.append("")
-    if len(noise) == len(changes):
-        lines.append("No real changes.")
+    closing = []
     if noise:
         names = ", ".join(dict.fromkeys(name for change in noise for name in change.noise))
         count = f"{len(noise)} small change{'s' if len(noise) > 1 else ''}"
-        lines.append(f"{count} shown because of --all: {names}." if show_all
-                     else f"{count} hidden: {names}. Add --all to see {'them' if len(noise) > 1 else 'it'}.")
+        closing.append(f"{count} shown because of --all: {names}." if show_all
+                       else f"{count} hidden: {names}. Add --all to see {'them' if len(noise) > 1 else 'it'}.")
     if ((before.headings, before.code_blocks) != (after.headings, after.code_blocks)
             and not any(change.kind in {"Heading", "Code"} for change in changes)):
-        lines.append("Drishti also saved another list of headings or code blocks, but found no changed line for it.")
-    return "\n".join(lines).rstrip("\n")
+        closing.append("Drishti also saved another list of headings or code blocks, but found no changed line for it.")
+    return Comparison(changes, note, tuple(closing))
+
+
+def diff_text(canonical_url: str, old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> str:
+    """Write what changed between two versions as plain text. Noise is shown only with show_all."""
+    comparison = compare_versions(old, new, show_all=show_all)
+    lines = [f"URL:  {canonical_url}", *(f"{name} version {version.version_no}, {utc_text(version.fetched_at)}"
+                                         for name, version in (("From:", old), ("To:  ", new)))]
+    if comparison.note:
+        lines += ["", *comparison.note]
+    for change in comparison.changes:
+        if show_all or not change.noise:
+            lines += _change_lines(change)
+    lines.append("")
+    if all(change.noise for change in comparison.changes):
+        lines.append("No real changes.")
+    return "\n".join([*lines, *comparison.closing]).rstrip("\n")
