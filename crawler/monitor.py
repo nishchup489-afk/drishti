@@ -28,6 +28,7 @@ from textual.worker import Worker
 
 from config.crawler import REPLACED_ORIGINAL_PERIOD, WARC_DIRECTORY
 from crawler.frontier.urls import normalize_url
+from crawler.page_versions import NoVersions, PageVersion, find_versions, version_lines
 from crawler.raw_clean import CleanError, FileResult, clean as clean_raw, interrupted
 from crawler.raw_show import NoStoredPage, describe, find_visit, parse_at, read_visit, terminal_text
 from crawler.worker.monitoring import completed_last_five_minutes, inspect_attempt, worker_statuses
@@ -310,6 +311,15 @@ async def _load_visit(normalized_url: str, at: datetime | None) -> tuple[CrawlAt
         await engine.dispose()
 
 
+async def _load_versions(normalized_url: str) -> tuple[str, list[PageVersion]]:
+    engine.echo = False
+    try:
+        async with read_only_session() as session:
+            return await find_versions(session, normalized_url)
+    finally:
+        await engine.dispose()
+
+
 async def run_monitor(refresh: int, source_id: int | None, once: bool) -> None:
     engine.echo = False
     try:
@@ -349,6 +359,30 @@ def monitor(
 def _fail(message: str) -> typer.Exit:
     typer.echo(f"Error: {message}", err=True)
     return typer.Exit(1)
+
+
+def _normalized(url: str) -> str:
+    try:
+        return normalize_url(url)
+    except ValueError as error:
+        raise typer.BadParameter(str(error), param_hint="URL") from None
+
+
+@app.command()
+def versions(url: Annotated[str, typer.Argument(help="Page URL.")]) -> None:
+    """List every saved version of a page's text, oldest first.
+
+    Original says what became of the server's response: "stored" can be read with
+    `drishti raw show URL --at DATE`, "deleted" was removed by `drishti raw clean`,
+    "not stored" was never kept, and "unknown" is a text from before versions existed.
+    """
+    try:
+        found = asyncio.run(_load_versions(_normalized(url)), loop_factory=_LOOP_FACTORY)
+    except NoVersions as error:
+        raise _fail(str(error)) from None
+    except QUERY_ERRORS as error:
+        raise _fail(database_error(error)) from None
+    typer.echo(terminal_text(version_lines(*found).encode()))
 
 
 def _size(count: int) -> str:
@@ -425,10 +459,7 @@ def show(
     except (ValueError, OverflowError):
         raise typer.BadParameter("Use a date like 2026-12-27 or a timestamp like 2026-12-27T08:30:00Z",
                                  param_hint="--at") from None
-    try:
-        normalized_url = normalize_url(url)
-    except ValueError as error:
-        raise typer.BadParameter(str(error), param_hint="URL") from None
+    normalized_url = _normalized(url)
     try:
         visit, source = asyncio.run(_load_visit(normalized_url, moment), loop_factory=_LOOP_FACTORY)
         try:

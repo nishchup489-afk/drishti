@@ -28,6 +28,11 @@ from crawler.processing.schemas import (
 from dataclasses import replace
 from urllib.parse import urlsplit, unquote
 
+# Raise this by one when a change to parsing, normalization or the fingerprint gives
+# another text for the same page. New page versions store it, so a changed page can be
+# told apart from a changed crawler.
+EXTRACTOR_VERSION = 1
+
 _ROBOTS_SEPARATOR = re.compile(r"[,;\s]+")
 _NO_INDEX = frozenset({"noindex", "none"})
 
@@ -218,4 +223,4 @@ def process(parse_result: ParseResult) -> ProcessingResult:
     )
 
 
-__all__ = ["process_document", "process"]
+__all__ = ["EXTRACTOR_VERSION", "process_document", "process"]

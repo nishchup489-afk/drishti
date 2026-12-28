@@ -292,7 +292,8 @@ async def _store_processed_documents(session, processed, *, source_id, target_id
         if fetched_at is not None:
             version = version.model_copy(update={"fetched_at": fetched_at})
         versions.append(version)
-    writes = await store_documents(session, versions, source_id=source_id, crawl_target_id=target_id)
+    writes = await store_documents(session, versions, source_id=source_id, crawl_target_id=target_id,
+                                   crawl_attempt_id=attempt_id)
 
     # Replay the batch in order, as the former one-at-a-time loop saw it: a
     # repeated URL sees the earlier write, and content written earlier in the
