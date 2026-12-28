@@ -6,6 +6,7 @@ import hashlib
 import io
 import logging
 import os
+import sys
 import threading
 import uuid
 import zlib
@@ -18,12 +19,41 @@ from fastwarc.warc import ArchiveIterator, WarcRecord, WarcRecordType
 from config.crawler import WARC_MAX_FILE_BYTES
 from crawler.records import FetchRecord, RawRecord, StoredResponse
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
 logger = logging.getLogger(__name__)
 
 _NOT_MODIFIED_PROFILE = "http://netpreserve.org/warc/1.1/revisit/server-not-modified"
 _IDENTICAL_PROFILE = "http://netpreserve.org/warc/1.1/revisit/identical-payload-digest"
 # On 95 saved pages, level 9 took twice as long as 6 and saved 1% more.
 _GZIP_LEVEL = 6
+# Windows blocks access to a locked byte, so lock one far behind the end of any WARC file.
+_LOCKED_BYTE = 2**31 - 2
+
+
+def lock_file(file: io.FileIO) -> None:
+    """Lock an open file until it is closed. Raises OSError if someone else holds the lock.
+
+    The system also releases the lock when the process ends, even if it is killed.
+    """
+    if sys.platform == "win32":
+        position = file.tell()
+        file.seek(_LOCKED_BYTE)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        finally:
+            file.seek(position)
+    else:
+        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def new_file_name() -> str:
+    """Return a name that no other WARC file has."""
+    started = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return f"drishti-{started}-{os.getpid()}-{uuid.uuid4().hex[:8]}.warc.gz"
 
 
 def _digest(data: bytes) -> str:
@@ -119,10 +149,39 @@ def read_raw_record(directory: Path, pointer: RawRecord) -> StoredResponse:
     )
 
 
+def read_raw_members(directory: Path, pointer: RawRecord) -> bytes:
+    """Return a record and the request after it, exactly as stored, once both were checked.
+
+    Raises RawRecordError if either is missing or damaged.
+    """
+    stored = read_raw_record(directory, pointer)
+    name = pointer.warc_file
+    gunzip = zlib.decompressobj(wbits=31)
+    content = b""
+    try:
+        with open(directory / name, "rb") as file:
+            file.seek(pointer.warc_offset)
+            members = file.read(pointer.warc_length)
+            # The database does not know the length of a request, so read to the end of its member.
+            while not gunzip.eof and (chunk := file.read(4096)):
+                content += gunzip.decompress(chunk)
+                members += chunk
+        request = next(ArchiveIterator(io.BytesIO(content), parse_http=False), None)
+    except (zlib.error, OSError) as error:
+        raise RawRecordError(f"The request record in {name} is damaged: {error}") from error
+    if (
+        not gunzip.eof or request is None or request.record_type != WarcRecordType.request
+        or request.headers.get("WARC-Concurrent-To") != stored.record_id
+    ):
+        raise RawRecordError(f"The request record in {name} is missing or damaged")
+    return members[:len(members) - len(gunzip.unused_data)]
+
+
 class RawPageWriter:
     """Writes the WARC files of one process. Page jobs in several threads may share it.
 
     Files are created on the first write and never reused by a later process.
+    A file stays locked while records may still be added, so a cleanup leaves it alone.
     directory is where they go. A file that has reached max_file_bytes gets no
     more records.
     """
@@ -221,11 +280,15 @@ class RawPageWriter:
 
     def _open_file(self) -> io.FileIO:
         self._directory.mkdir(parents=True, exist_ok=True)
-        started = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        name = f"drishti-{started}-{os.getpid()}-{uuid.uuid4().hex[:8]}.warc.gz"
         # "x" fails if the file exists, so no process can append to another's file.
-        self._file = io.FileIO(str(self._directory / name), "x")
-        return self._file
+        file = io.FileIO(str(self._directory / new_file_name()), "x")
+        try:
+            lock_file(file)
+        except BaseException:
+            file.close()
+            raise
+        self._file = file
+        return file
 
     def _drop_partial_write(self, file: io.FileIO, offset: int) -> None:
         """Cut the file back to its last whole record, or stop using it."""
