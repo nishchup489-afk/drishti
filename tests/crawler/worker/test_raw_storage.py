@@ -271,16 +271,23 @@ async def test_show_follows_a_revisit_and_names_the_visit_with_the_body(site, sh
     assert f"(attempt {original.id}); the page had not changed" in result.stderr
 
 
-async def test_show_at_selects_the_newest_visit_up_to_that_time(site, show):
-    days = [datetime(2026, 1, day, 12, tzinfo=timezone.utc) for day in (1, 3)]
-    for number, day in enumerate(days):
-        _, attempt, _ = await site.crawl(ok(page(build=str(number))))
-        await site.set_attempt(attempt, started_at=day)
-    for at, build in (
-        ("2026-01-01", "0"), ("2026-01-02", "0"), ("2026-01-03T11:59:59", "0"), ("2026-01-03T12:00:00Z", "1"),
-        ("2026-01-03T12:30:00+01:00", "0"), ("2026-01-03", "1"),
-    ):
-        assert (await show("--at", at)).stdout_bytes == page(build=build), at
+@pytest.fixture
+async def two_visits(site):
+    """Two originals at noon UTC on January 1 and 3, with the bodies page(build="0") and page(build="1")."""
+    for build, day in (("0", 1), ("1", 3)):
+        _, attempt, _ = await site.crawl(ok(page(build=build)))
+        await site.set_attempt(attempt, started_at=datetime(2026, 1, day, 12, tzinfo=timezone.utc))
+
+
+@pytest.mark.parametrize(("at", "build"), [
+    ("2026-01-01", "0"), ("2026-01-02", "0"), ("2026-01-03T11:59:59", "0"), ("2026-01-03T12:00:00Z", "1"),
+    ("2026-01-03T12:30:00+01:00", "0"), ("2026-01-03", "1"),
+])
+async def test_show_at_selects_the_newest_visit_up_to_that_time(two_visits, show, at, build):
+    assert (await show("--at", at)).stdout_bytes == page(build=build)
+
+
+async def test_show_at_before_the_first_visit_names_that_visit(two_visits, show):
     result = await show("--at", "2025-12-31")
     assert result.exit_code == 1 and result.stdout_bytes == b""
     assert "No visit at or before that time. The first one was at 2026-01-01T12:00:00Z" in result.stderr

@@ -4,7 +4,7 @@ Area: crawler · Status: active
 
 ## Purpose
 
-Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060). `document` holds the newest text of a page, and `document_version` holds every text it has had. `drishti versions` lists them (ADR-0061).
+Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. A record and, for a new file, its name are synced to disk before PostgreSQL points to it. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060). `document` holds the newest text of a page, and `document_version` holds every text it has had. `drishti versions` lists them (ADR-0061).
 
 Reviewed against `facd333` on 2026-11-02. “Active” means implementation exists, not that it is integrated into every caller or production-verified.
 

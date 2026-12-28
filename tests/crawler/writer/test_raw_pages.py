@@ -3,6 +3,8 @@ import errno
 import gzip
 import io
 import os
+import stat
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -11,7 +13,8 @@ from fastwarc.warc import ArchiveIterator as FastArchiveIterator
 from warcio.archiveiterator import ArchiveIterator
 
 from crawler.policy_and_politeness.robots_policy import RobotsDecision
-from crawler.writer.raw_pages import RawPageWriter, RawRecordError, read_raw_record
+from crawler.writer import raw_pages
+from crawler.writer.raw_pages import RawPageWriter, RawRecordError, lock_file, read_raw_record
 from tests.http_doubles import fetch_result
 
 URL = "https://example.com/docs"
@@ -287,3 +290,78 @@ def test_failed_write_raises_and_leaves_no_partial_record(tmp_path, monkeypatch,
     assert (after.warc_file == before.warc_file) == can_truncate
     if can_truncate:
         assert [body for kind, _, _, body in read_all(tmp_path) if kind == "response"] == [b"before", b"after"]
+
+
+@pytest.fixture
+def synced(monkeypatch):
+    """Record every folder the writer syncs, with the names in it at that moment. Runs on any system."""
+    calls = []
+    monkeypatch.setattr(raw_pages, "sync_folder", lambda folder: calls.append((folder, os.listdir(folder))))
+    return calls
+
+
+@pytest.mark.parametrize(("max_file_bytes", "files"), [(10**9, 1), (1, 2)], ids=["same-file", "rotated"])
+def test_folder_is_synced_once_for_each_new_file(tmp_path, synced, max_file_bytes, files):
+    writer = RawPageWriter(tmp_path, max_file_bytes=max_file_bytes)
+    first = writer.write(answer(), None)
+    # The name was already there, and synced, when the first pointer came back.
+    assert synced == [(tmp_path, [first.warc_file])]
+    second = writer.write(answer(body=b"two"), None)
+    writer.close()
+    assert [folder for folder, _ in synced] == [tmp_path] * files
+    assert second.warc_file in synced[-1][1]
+
+
+def test_names_of_new_parent_folders_are_synced(tmp_path, synced):
+    directory = tmp_path / "data" / "warc"
+    writer = RawPageWriter(directory)
+    writer.write(answer(), None)
+    writer.close()
+    assert sorted(folder for folder, _ in synced) == [tmp_path, tmp_path / "data", directory]
+
+
+@pytest.mark.parametrize("failing", [".", "data", "data/warc"], ids=["top-parent", "parent", "warc-folder"])
+def test_failed_folder_sync_raises_and_the_next_write_syncs_a_new_file(tmp_path, monkeypatch, failing):
+    directory = tmp_path / "data" / "warc"
+    broken, synced = [tmp_path / failing], []
+
+    def sync(folder):
+        if folder in broken:
+            broken.remove(folder)
+            raise OSError(errno.EIO, "Input/output error")
+        synced.append(folder)
+
+    monkeypatch.setattr(raw_pages, "sync_folder", sync)
+    writer = RawPageWriter(directory)
+    with pytest.raises(OSError, match="Input/output"):
+        writer.write(answer(), None)
+    [failed] = directory.iterdir()
+    assert failed.stat().st_size == 0
+    # The writer let the file go, so another holder can lock it.
+    with io.FileIO(str(failed), "r") as file:
+        lock_file(file)
+
+    synced.clear()
+    stored = writer.write(answer(), None)
+    writer.close()
+    assert stored.warc_file != failed.name
+    # A new folder whose name is not durable yet is synced again.
+    assert {directory, tmp_path / failing} <= set(synced)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot sync a folder")
+def test_first_write_calls_fsync_on_the_folders(tmp_path, monkeypatch):
+    real, folders = os.fsync, set()
+
+    def fsync(descriptor):
+        status = os.fstat(descriptor)
+        if stat.S_ISDIR(status.st_mode):
+            folders.add(status.st_ino)
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    directory = tmp_path / "data" / "warc"
+    writer = RawPageWriter(directory)
+    writer.write(answer(), None)
+    writer.close()
+    assert folders == {path.stat().st_ino for path in (tmp_path, tmp_path / "data", directory)}

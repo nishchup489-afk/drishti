@@ -69,7 +69,7 @@ A header that does not describe the stored body gets the prefix `X-Crawler-`: ev
 - FastWARC writes them. Each record is its own gzip member, so file, offset and length are enough to read one record.
 - Each process creates its own files, named `drishti-<UTC time>-<process id>-<random>.warc.gz`, and never opens an earlier one for writing. It starts a new file once the current one has reached 1 GB.
 - Page jobs share one writer. Compression runs outside its lock. The append runs inside it, in a thread, so the event loop stays free.
-- `fsync` runs before the writer returns, because PostgreSQL makes the pointer durable at commit.
+- `fsync` runs before the writer returns, because PostgreSQL makes the pointer durable at commit. `fsync` of a file saves its content, not its name, so on Linux and macOS the writer also syncs the folder of each new file and the parent of each folder it creates.
 - A process holds a system lock on its current file until it closes it. The system drops the lock when the process ends, even if it is killed. A file without a lock is therefore never written again.
 - Only the local disk is supported.
 
@@ -258,7 +258,7 @@ In another test, the command was killed 9 times at random moments while two craw
 
 - Repeat with `tests/benchmarks/bench_raw_pages.py` and `tests/benchmarks/fake_web_load.py`.
 - Assumed: other sites have pages of similar size.
-- Not tested: a disk that is really full, and a power cut. The tests simulate the first and kill the process instead of the second. The cleanup's folder sync on Linux runs only in CI.
+- Not tested: a disk that is really full, and a power cut. The tests simulate the first and kill the process instead of the second. The folder sync of the writer and the cleanup on Linux runs only in CI.
 - Tests: `tests/crawler/writer/test_raw_pages.py`, `tests/crawler/worker/test_raw_storage.py`, `tests/crawler/worker/test_raw_clean.py`.
 
 ## Revisit when

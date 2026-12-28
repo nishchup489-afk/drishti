@@ -56,6 +56,16 @@ def new_file_name() -> str:
     return f"drishti-{started}-{os.getpid()}-{uuid.uuid4().hex[:8]}.warc.gz"
 
 
+def sync_folder(directory: Path) -> None:
+    """Make new and deleted names durable. Windows does this with the file itself."""
+    if sys.platform != "win32":
+        descriptor = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+
 def _digest(data: bytes) -> str:
     return "sha256:" + base64.b32encode(hashlib.sha256(data).digest()).decode("ascii")
 
@@ -191,6 +201,8 @@ class RawPageWriter:
         self._max_file_bytes = max_file_bytes
         self._lock = threading.Lock()
         self._file: io.FileIO | None = None
+        # Folders that got a new subfolder and are not synced since.
+        self._unsynced: set[Path] = set()
 
     def write(self, fetched: FetchRecord, original: RawRecord | None) -> RawRecord | None:
         """Store one 200 or 304 answer and return where it is, once it is safely on disk.
@@ -279,14 +291,21 @@ class RawPageWriter:
             return Path(os.fsdecode(file.name)).name, offset, len(response)
 
     def _open_file(self) -> io.FileIO:
+        for folder in (self._directory, *self._directory.parents):
+            if not folder.exists():
+                self._unsynced.add(folder.parent)
         self._directory.mkdir(parents=True, exist_ok=True)
         # "x" fails if the file exists, so no process can append to another's file.
         file = io.FileIO(str(self._directory / new_file_name()), "x")
         try:
             lock_file(file)
+            # fsync of the file does not save its name, which is in the folder.
+            for folder in (self._directory, *self._unsynced):
+                sync_folder(folder)
         except BaseException:
             file.close()
             raise
+        self._unsynced.clear()
         self._file = file
         return file
 
