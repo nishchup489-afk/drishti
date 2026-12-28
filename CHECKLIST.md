@@ -32,7 +32,7 @@ The full build checklist for Drishti 2.0. Work goes in phase order: each phase b
 - [x] robots.txt with status-aware handling and Crawl-delay (`crawler/policy_and_politeness/robots_policy.py`, `robots_rules.py`)
 - [x] Per-host and shared politeness, `Retry-After` parsing, 429/5xx backoff (`politeness_policy.py`, `shared_politeness.py`, `policy_coordinator.py`)
 - [x] DNS/IP safety policy and redirect policy (`dns_policy.py`, `redirect_policy.py`)
-- [x] Honest user agent `DevelopersEyeBot` (`cofig/crawler.py`)
+- [x] Honest user agent `DevelopersEyeBot` (`config/crawler.py`)
 - [x] Source registry, sitemap discovery, RSS/Atom feeds, JSON API ingestion (`crawler/seed/`, `crawler/parser/`)
 - [x] HTML text, links and metadata extraction (`crawler/parser/html/`)
 - [x] URL normalization, scope and depth limits (`crawler/frontier/urls.py`, `scope.py`)
@@ -105,6 +105,8 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 
 The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 
+Done: 1.1, 1.2 and 1.4. Order of the rest: 1.5, 1.6, 1.3, 1.7, 1.8, then the exit criteria.
+
 ### 1.1 Conditional GET
 
 [Project log on HTTP validators and content fingerprints](0-project-log/M1/1.1/etag-and-last-modified.md)
@@ -117,24 +119,32 @@ The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 - [x] Handle weak ETags (`W/"..."`)
 - [x] Metric: share of revisits that return 304, in the crawler report
 - [x] Tests: 304 path, missing validators, changed ETag, weak ETag, server ignoring the headers
+- [x] Download a page in full if its last full download is 15 days old or older, even if the server would answer 304 ([ADR-0059](docs/fetcher/ADR-0059-verify-unchanged-answers-with-full-downloads.md))
+- [x] Check on real sites whether 304 answers are right: 56 of 56 were, but no page changed during the test ([EXP-0012](docs/fetcher/EXP-0012-trust-in-304-answers.md))
 - [x] Synthetic recrawl of 400 unchanged pages: 400 returned 304, and body bytes fell from 1,124,680 on the Phase 0 code to 0
 - **Done when:** on a recrawl of unchanged pages, a measurable share returns 304, and bytes downloaded drop against the Phase 0 baseline.
 
 ### 1.2 Raw page storage (WARC)
-- [x] Add `warcio` (or equivalent) as a dependency
+
+[Project log](0-project-log/M1/1.2/raw-page-storage.md) · [ADR-0060](docs/document-writer/ADR-0060-raw-responses-in-warc-files.md)
+
+- [x] Add FastWARC as a dependency, and `warcio` for the tests
 - [x] Write each fetch as a WARC `response` record with the request, headers, body and timing
 - [x] Write a WARC `revisit` record for 304s and unchanged content
 - [x] Rotate WARC files by size (e.g. 1 GB) and gzip them
-- [x] Store a pointer on the attempt or version row: `warc_file`, `warc_offset`, `warc_length`
-- [ ] Storage target behind an interface: local filesystem first, S3-compatible second
+- [x] Store a pointer on the attempt: `warc_file`, `warc_offset`, `warc_length`
+- [x] Sync each record and the name of each new file to disk before the database points to it
+- [x] Download a page again if its stored original is missing or damaged
 - [x] Retention: delete an original 30 days after a newer one replaced it (`drishti raw clean`)
 - [x] CLI to read one record back by URL + timestamp (`drishti raw show`)
 - [x] Tests: write → read round-trip, rotation, corrupt or truncated file handling
-- **Done when:** any stored version can be traced back to its exact raw response.
+- **Deferred** — Storage target behind an interface, with an S3-compatible one. Originals stay on the local disk for now.
+- **Done when:** any stored version can be traced back to its exact raw response, as long as `drishti raw clean` has not deleted it.
 
 ### 1.3 Replay
 - [ ] CLI `drishti replay --from-warc <file> --parser html-v2`: re-runs Parse → Process → Write with no network access
-- [ ] Record `extractor_version` on every document and version
+- [x] Record `extractor_version` on every new version (done in 1.4)
+- [ ] Record `extractor_version` on every document
 - [ ] Test: replaying the same WARC twice gives identical output
 - **Done when:** changing the extractor and re-running it over stored WARCs needs zero new fetches.
 
@@ -148,6 +158,7 @@ The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 - [x] Unique constraint `(document_id, version_no)`
 - [x] Indexes for "versions of URL X" and "versions in time range"
 - [x] Retention policy: keep all versions
+- [x] CLI to list the versions of a page: `drishti versions <url>`
 - [x] Backfill: the current document row becomes version 1
 - [x] Migration tested up and down
 - [x] Tests: new → v1, updated → v2, unchanged → no new row, concurrent writers don't create duplicate version numbers
@@ -178,7 +189,7 @@ The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 - [ ] `drishti validate <job.yaml>` command
 - [ ] `drishti run <job.yaml>` command
 - [ ] Save the job file's hash with every crawl it produces (reproducibility)
-- [ ] Map the current Python constants in `cofig/crawler.py` and `cofig/fetcher.py` onto config fields; constants become defaults
+- [ ] Map the current Python constants in `config/crawler.py` and `config/fetcher.py` onto config fields; constants become defaults
 - [ ] Example job files in `examples/`
 - [ ] Rule: config controls crawl **policy**; extraction **logic** stays in code
 - **Done when:** a new crawl is set up by writing a file, not by editing Python.
