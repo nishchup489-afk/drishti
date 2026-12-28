@@ -25,6 +25,9 @@ A typical page takes 4 ms and a page of 216 KB takes 86 ms.
 
 - **Equal lines made `difflib` very slow.** A page of 3,000 equal lines took three minutes. With a limit on the pairs it looks at, it takes 0.02 seconds.
 - **A table can look like noise.** `1,000 views` in a price table is a limit, not a counter. Dates and counts in tables are always shown.
+- **A heading can be a date.** `Updated 3 May 2026` names an entry in a changelog. Dates and counts in titles and headings are always shown.
+- **A plan limit looks like a counter.** `10,000 views` in a list is hidden only if the number did not go down and is not round in both versions.
+- **A year alone can describe a book.** `Published 2019` becoming 2020 is shown.
 - **A version number can look like a date.** `2026.05.03` is shown.
 - **A list of contents repeats the headings.** The last place that fits is taken as the heading.
 - **Bold text in a heading changes the saved heading but no line.** The command says so instead of claiming that both versions are the same.

@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from crawler.page_noise import cut_noise
+from crawler.page_noise import cut_noise, noise_names
 from crawler.raw_show import utc_text
 from db.models.document_version import DocumentVersion
 
@@ -66,7 +66,8 @@ def compare_texts(old: PageText, new: PageText) -> list[Change]:
 def _short_text(text: str | None, kind: str) -> list[_Line]:
     if not text:
         return []
-    key, noise = cut_noise(text)
+    # Without a title, a page gets its first heading as one, so a title counts as a heading.
+    key, noise = (" ".join(text.split()), ()) if kind == "Title" else cut_noise(text)
     return [_Line(text, kind, key=key, noise=noise)]
 
 
@@ -107,7 +108,8 @@ def _body_lines(page: PageText) -> list[_Line]:
         in_table = _in_table(before, line.text, after)
         if in_table and line.kind == "Text" and line.sure:
             line.kind = "Table"
-        if in_table:
+        # Here a date or a number may be the content itself, so no noise rule applies.
+        if in_table or line.kind == "Heading" or not line.sure:
             line.key = " ".join(line.text.split())
         else:
             line.key, line.noise = cut_noise(line.text)
@@ -205,8 +207,10 @@ def _compare_same_key(old: _Line, new: _Line) -> list[Change]:
         return []
     if old.code or new.code:
         return _changes([old], [new])
-    names = dict.fromkeys(name for (name, was), (_, now) in zip(old.noise, new.noise) if was != now)
-    return [_noise([old], [new], tuple(names) or ("spacing",))]
+    names = noise_names(old.noise, new.noise)
+    if names is None:
+        return _changes([old], [new])
+    return [_noise([old], [new], names or ("spacing",))]
 
 
 def _only_spacing(old: list[_Line], new: list[_Line]) -> bool:

@@ -74,7 +74,8 @@ The identified decisions for this feature are indexed above. Record new decision
 - Always print how many changes were hidden and why.
 - Keep all noise rules in `crawler/page_noise.py`. Do not add settings for them.
 - Add an example folder for each new noise rule, and one for a lookalike that must be shown.
-- Do not hide anything inside code.
+- Do not apply noise rules to code, tables, titles, headings, or a line that may be one of them.
+- Hide a count only if it did not go down and is not round in both versions.
 - Keep the limit on pairs of equal lines in a comparison, or measure a page with thousands of equal lines.
 - Keep removal and revival semantics covered by persistence tests.
 - Fix incremental correctness before recounting and resuming writers.

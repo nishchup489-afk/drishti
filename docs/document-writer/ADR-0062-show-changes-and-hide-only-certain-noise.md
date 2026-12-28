@@ -61,18 +61,21 @@ A line that keeps its text but becomes or stops being a heading or code is shown
 | Name in the output | What may differ |
 | --- | --- |
 | last updated date | The date or time after "updated", "last update", "modified" or "edited", also "3 days ago" |
-| publication date | The same after "published" or "posted" |
+| publication date | The same after "published" or "posted", but not a year alone |
 | copyright year | The year or years after "©" or "Copyright", or at the end of a line that begins with "©" |
-| view or comment count | The number of views, visits, likes, comments, replies, reactions or claps |
+| view or comment count | The number of views, visits, likes, comments, replies, reactions or claps, if it did not go down and is not round in both versions |
 | spacing | Spaces, line breaks and empty lines outside code |
 
 These rules apply only if the phrase is the whole line, or a whole part between dots as in `By Ana · Updated 3 May 2026 · 120 views`. After a date, "by" and a name, or a new sentence, may follow, and they must be the same in both versions.
+
+A number is round if it ends in two or more zeros or uses "k" or "m". A page counter only grows and is hardly ever round twice, but a plan limit is. So `1,210 views` becoming `1,255 views` is hidden, and `10,000 views` becoming `25,000 views` or `5,000 views` is shown.
 
 A rule cuts its part out of both lines. If the rest is equal, the change is hidden. If not, both lines are shown in full.
 
 These are always shown:
 
 - Any difference in a line that is, or may be, code.
+- A date or a count in the title, in a heading, or in a line that may be a heading. A changelog names its entries like that. The title is included because a page without one gets its first heading as title.
 - A date or a count in a table. There it can be the content, such as a limit of 1,000 views.
 - A line that was only added or only removed, unless it is empty.
 - A year first and then dots, as in `2026.05.03`, because some programs number their versions like that.
@@ -94,6 +97,7 @@ If the two versions have different extractor versions, or one is unknown, the ou
 | Match dates and numbers anywhere in a line | Hides more noise | Hides "Support ends in 2026" becoming 2027 | rejected |
 | Another diff library | May be faster | A new dependency; `difflib` is fast enough with the limit | rejected |
 | `difflib`'s own `autojunk` | Built in | Works only from 200 lines, and ignores frequent lines in every long page, also when there is time | rejected |
+| Hide every changed count | Hides more noise | Hides a plan limit that changes | rejected |
 | Settings for the rules | Each user can choose | Nobody needs them yet, and results would differ between computers | rejected |
 
 ## Why
@@ -105,9 +109,10 @@ Shown noise costs a moment of reading. A hidden change is never found. Whole-lin
 - Gained: a readable list of what changed, also between versions far apart.
 - Accepted limitations / tech debt:
   - The rules know only English words. `Zuletzt aktualisiert am 3. Mai` is shown.
-  - Noise is shown if the date is on a line of its own, in a table, or after another separator, as in `By Ana | Updated 3 May 2026`.
+  - Noise is shown if the date is on a line of its own, in a heading, in a table, or after another separator, as in `By Ana | Updated 3 May 2026`.
   - If a line has noise and a real change, both lines are shown in full.
-  - **A real change could be hidden** if a line consists only of a phrase from the table above and still matters. Examples: a limit written as a list item `10,000 views`, or a book list with `Published 2019` that is corrected to 2020.
+  - **A real change could be hidden** if a line consists only of a phrase from the table above and still matters. Examples: a limit that goes up and is not round in both versions, such as `50 comments` becoming `100 comments`; a full date that matters, such as `Published 3 May 2019` corrected to 4 May; or `Updated 2025` becoming `Updated 2026` in a list of products.
+  - A real counter is shown if it goes down, for example after spam was deleted, or if it is written like `1.2k views` both times.
   - A moved paragraph is shown as removed at one place and added at another.
   - The heading above a change can be wrong if the same words appear again later as a normal line. The change itself is shown correctly.
 - What now depends on this decision: the `change` table (rest of 1.5) and adaptive recrawl (1.6).
@@ -152,6 +157,7 @@ Other programs were using the computer. Another run was up to twice as fast.
 - Always print how many changes were hidden and why.
 - Keep all noise rules in `crawler/page_noise.py`. Do not add settings for them.
 - Add an example folder for each new rule, and one for a lookalike that must be shown.
-- Do not hide anything inside code.
+- Do not apply noise rules to code, tables, titles, headings, or a line that may be one of them.
+- Hide a count only if it did not go down and is not round in both versions.
 - Keep the limit on pairs of equal lines, or measure a page with thousands of equal lines.
 - Regression tests that must keep passing: `tests/crawler/page_diff/`, `test_page_diff_command.py`.
