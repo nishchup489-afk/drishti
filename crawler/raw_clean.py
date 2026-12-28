@@ -7,7 +7,6 @@ import json
 import os
 import re
 import shutil
-import sys
 import time
 from collections.abc import AsyncIterator, Collection, Sequence
 from contextlib import contextmanager
@@ -21,7 +20,7 @@ from sqlalchemy.orm import aliased
 
 from config.crawler import REPLACED_ORIGINAL_PERIOD
 from crawler.records import RawRecord
-from crawler.writer.raw_pages import RawRecordError, lock_file, new_file_name, read_raw_members
+from crawler.writer.raw_pages import RawRecordError, lock_file, new_file_name, read_raw_members, sync_folder
 from db.models.crawl_attempt import CrawlAttempt
 from db.models.crawler_frontier import CrawlTarget
 
@@ -232,7 +231,7 @@ def _write_note(note: Path, new_name: str | None, removed: _Row) -> None:
         json.dump({"new_file": new_name, "attempt_id": removed.id, "digest": removed.pointer.payload_digest}, file)
         file.flush()
         os.fsync(file.fileno())
-    _sync_folder(note.parent)
+    sync_folder(note.parent)
 
 
 def _copy(directory: Path, new_name: str, kept: Sequence[_Row]) -> list[int]:
@@ -246,7 +245,7 @@ def _copy(directory: Path, new_name: str, kept: Sequence[_Row]) -> list[int]:
             file.write(members)
         file.flush()
         os.fsync(file.fileno())
-    _sync_folder(directory)
+    sync_folder(directory)
     for row, offset, digest in zip(kept, offsets, digests, strict=True):
         copy = row.pointer.model_copy(update={"warc_file": new_name, "warc_offset": offset})
         try:
@@ -323,7 +322,7 @@ async def _finish(session_factory: async_sessionmaker[AsyncSession], note: Path)
         if unneeded is not None and not await session.scalar(_points_to(unneeded.name)):
             if not _delete(unneeded):
                 return False
-            _sync_folder(note.parent)
+            sync_folder(note.parent)
     return _delete(note)
 
 
@@ -335,13 +334,3 @@ def _delete(path: Path) -> bool:
         except OSError:
             time.sleep(0.1)
     return False
-
-
-def _sync_folder(directory: Path) -> None:
-    """Make new and deleted names durable. Windows does this with the file itself."""
-    if sys.platform != "win32":
-        descriptor = os.open(directory, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
