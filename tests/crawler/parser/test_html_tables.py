@@ -1,4 +1,5 @@
 """Rows of HTML tables in the extracted text."""
+from datetime import datetime, timezone
 import re
 
 import pytest
@@ -149,7 +150,8 @@ def test_changed_row_is_shown_as_a_row_of_a_table(cell):
     def version(number, use):
         rows = "".join(f"<tr><th>{cell.format(name)}</th><th>{cell.format(value)}</th></tr>"
                        for name, value in (("Name", use), ("next()", "one value")))
-        return DocumentVersion(version_no=number, title="Table", body="\n".join(lines(f"<table>{rows}</table>")),
+        return DocumentVersion(version_no=number, fetched_at=datetime(2026, 1, number, tzinfo=timezone.utc), title="Table",
+                               body="\n".join(lines(f"<table>{rows}</table>")),
                                extractor_version=2, metadata_={}, replayed=False)
 
     [change] = compare_versions(version(1, "Use"), version(2, "Purpose"), show_all=False).changes
