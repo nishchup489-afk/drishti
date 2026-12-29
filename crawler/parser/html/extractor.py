@@ -106,13 +106,13 @@ def _is_short(cell: Tag) -> bool:
 
 class _TextCollector:
     def __init__(self) -> None:
-        self.in_data_row = False
+        self._in_data_row = False
         self.lines: list[str] = []
         self.fragments: list[str] = []
         self.code_blocks: list[str] = []
 
     def _line_break(self) -> None:
-        if self.in_data_row:
+        if self._in_data_row:
             self.fragments.append(" ")
             return
         text = "".join(self.fragments)
@@ -145,16 +145,16 @@ class _TextCollector:
             self._line_break()
         if node.name in {"td", "th"} and node.find_previous_sibling(["td", "th"]) is not None:
             self.fragments.append(" | ")
-        if self.in_data_row and node.name == "li" and node.get_text(strip=True):
+        if self._in_data_row and node.name == "li" and node.get_text(strip=True):
             self.fragments.append("\u2022 ")
 
         # A data row holds no other row.
         if node.name == "tr":
-            self.in_data_row = _is_data_row(node)
+            self._in_data_row = _is_data_row(node)
         for child in node.children:
             self.walk(child)
         if node.name == "tr":
-            self.in_data_row = False
+            self._in_data_row = False
 
         if is_block:
             self._line_break()
