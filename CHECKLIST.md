@@ -105,7 +105,7 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 
 The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 
-Done: 1.1, 1.2 and 1.4. In 1.5, the command is done and the `change` table is open. In 1.3, the preview is done and saving is open. Order of the rest: 1.5, 1.6, 1.3, 1.7, 1.8, then the exit criteria.
+Done: 1.1, 1.2 and 1.4. In 1.5, the command is done and the `change` table is open. In 1.3, the preview is done and saving is open. Order of the rest: 1.3, 1.5, 1.6, 1.7, 1.8, then the exit criteria.
 
 ### 1.1 Conditional GET
 
