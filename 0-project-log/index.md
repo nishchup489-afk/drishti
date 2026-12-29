@@ -87,6 +87,7 @@ to refresh this index as Markdown pages change.
 - [Two transactions per page: batched writes and success events written at finalize](../docs/worker-runtime/ADR-0056-two-transactions-per-page.md)
 - [Per-process crawler logs and clean Ctrl+C shutdown](../docs/worker-runtime/ADR-0057-per-process-crawler-logs.md)
 - [Worker recovery from a real database restart, and crawler and indexer writers racing](../docs/worker-runtime/EXP-0011-database-outage-and-concurrent-writers.md)
+- [Page history on real sites, and what it costs in crawl speed](../docs/worker-runtime/EXP-0013-page-history-on-real-sites-and-crawl-speed.md)
 - [Multi-worker stress test deadlocked crawl finalization and left attempts unfinished](../docs/worker-runtime/INC-0002-deadlocks-in-crawl-finalization.md)
 - [Expired jobs left unfinished attempts and bypassed failure backoff](../docs/worker-runtime/INC-0011-abandoned-attempt-accounting.md)
 - [Indexer worker exited for good when the database restarted](../docs/worker-runtime/INC-0035-indexer-worker-exited-on-database-outage.md)

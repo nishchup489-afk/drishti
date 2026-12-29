@@ -213,6 +213,16 @@ Done: 1.1, 1.2, 1.3 and 1.4. In 1.5, the commands are done, and real pages and t
 - [ ] Docs: `docs/plugins.md`, covering how to write, register and test a plugin
 - **Done when:** a parser can be added from a separate package without editing Drishti's code.
 
+### Release 0.2.0
+
+[Test results](docs/worker-runtime/EXP-0013-page-history-on-real-sites-and-crawl-speed.md). The release contains 1.1 to 1.4 and the first half of 1.5. Phase 1 is not finished with it.
+
+- [x] Fresh install, and an upgrade of a 0.1.0 database with 20,000 pages
+- [x] Real crawl of six sites, killed in the middle and continued, then crawled again
+- [x] Every `drishti` command on the crawled pages
+- [x] Speed compared with 0.1.0
+- [ ] Tag and release on GitHub
+
 ### Phase 1 exit criteria
 - [ ] All 1.1–1.8 done with tests
 - [ ] A real job (e.g. 50 docs sites) runs for 7 days and produces versions and diffs

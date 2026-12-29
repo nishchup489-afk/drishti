@@ -10,7 +10,7 @@
  Drishti fetches pages, remembers every version of them, and tells you what changed, when, and what each page said before.
 Drishti is a standalone, general-purpose web crawler. [Developer's Eye](https://developers-eye.vercel.app), a developer-focused search engine, uses Drishti 1.0 to crawl coding-related content. Drishti 2.0 is in active development, building on 1.0's codebase rather than replacing it.
 
-> **Status:** 1.0 is stable and running in production. 2.0 started on Nov 26, 2026. Everything marked 🛠 below is planned, not shipped.
+> **Status:** 1.0 is stable and running in production. 2.0 started on Nov 26, 2026 and is released in steps. The newest step is 0.2.0, which remembers pages. Everything marked 🛠 below is planned, not shipped.
 
 **Documentation:** [start here](docs/README.md)
 
@@ -55,27 +55,36 @@ It is designed for one person or a small team crawling a focused slice of the we
 
 **Measured:** 100,374 documents stored in about one hour with 37 workers and a 97.9% fetch success rate (local run).
 
+### New in 0.2.0 ✅
+
+| Area | What it does |
+|---|---|
+| **Conditional GET** | Asks servers if a page changed. An unchanged page costs no download, and is still downloaded in full every 15 days |
+| **Raw pages** | Keeps the original response of every page in WARC files. [Show one](#show-a-stored-page), or [delete the replaced ones](#delete-replaced-originals) after 30 days |
+| **Page versions** | Keeps the text of [every version](#list-the-versions-of-a-page) of a page |
+| **Changes** | [Lists the pages that changed](#list-the-pages-that-changed) and [shows what changed](#show-what-changed-on-a-page). Small changes, such as a new "last updated" date, are hidden but counted |
+| **Replay** | Reads saved pages again after a change of the parser, without downloading them. [Preview](#preview-a-parser-change) first, then [save](#save-the-text-of-a-new-parser) |
+
 ### Planned for 2.0 🛠
 
 #### Page history (the core of 2.0)
 
-1. **Conditional GET.** Send `If-None-Match` and `If-Modified-Since` so servers can answer `304 Not Modified`. The 304 path already exists in 1.0; only the request headers are missing.
-2. **Page versions.** Keep every version of a page instead of overwriting one row per URL.
-3. **Diffs between versions,** with text and DOM-region diffs that separate "cookie banner changed" from "price changed".
-4. **Raw page storage (WARC).** Store the original response so extraction can be re-run without re-crawling.
-5. **Adaptive recrawl.** Pages that change often are checked often; pages that never change are checked rarely.
+1. **Conditional GET,** **page versions** and **raw page storage** are done, see above.
+2. **A record of every change,** so that schedules and alerts can use it.
+3. **DOM-region diffs** that separate "cookie banner changed" from "price changed".
+4. **Adaptive recrawl.** Pages that change often are checked often; pages that never change are checked rarely.
 
 #### Quality and coverage
 
-6. **Near-duplicate detection** with SimHash, on top of exact hashing.
-7. **Block detection and classification:** challenge pages, 402, 403, soft blocks. Recorded and reported, never evaded.
-8. **PDF parsing** in isolated worker processes with hard memory and time limits, keeping page boundaries.
-9. **Headless browser fallback,** used only when a page needs JavaScript to render.
-10. **Structured data:** JSON-LD, schema.org and OpenGraph.
-11. **Crawl definitions as config files** (YAML/TOML), versioned and validated.
-12. **Plugin architecture** for fetchers, parsers, extractors, change classifiers and storage sinks.
-13. **Extraction quality tests:** a golden set with measurable extraction quality, and alerts when extraction drifts.
-14. **llms.txt / ai.txt parsing,** plus per-crawl cost and budget tracking (pages, bytes, render-seconds).
+5. **Near-duplicate detection** with SimHash, on top of exact hashing.
+6. **Block detection and classification:** challenge pages, 402, 403, soft blocks. Recorded and reported, never evaded.
+7. **PDF parsing** in isolated worker processes with hard memory and time limits, keeping page boundaries.
+8. **Headless browser fallback,** used only when a page needs JavaScript to render.
+9. **Structured data:** JSON-LD, schema.org and OpenGraph.
+10. **Crawl definitions as config files** (YAML/TOML), versioned and validated.
+11. **Plugin architecture** for fetchers, parsers, extractors, change classifiers and storage sinks.
+12. **Extraction quality tests:** a golden set with measurable extraction quality, and alerts when extraction drifts.
+13. **llms.txt / ai.txt parsing,** plus per-crawl cost and budget tracking (pages, bytes, render-seconds).
 
 #### Infrastructure
 
@@ -101,12 +110,12 @@ Seed → Frontier → Fetch → Policy → Parse → Extract → Diff → Sink
 |---|---|---|
 | **Seed** | Source registry, sitemaps, feeds | + config-defined seed sources |
 | **Frontier** | Postgres, leases, retries | + adaptive revisit schedule, URLFrontier API, multi-node leasing |
-| **Fetch** | Async HTTPX | + conditional GET, browser fallback as a plugin, adaptive concurrency |
+| **Fetch** | Async HTTPX | + conditional GET (in 0.2.0), browser fallback as a plugin, adaptive concurrency |
 | **Policy** | Host, DNS, robots, politeness, redirect | + block classification, robots/ToS snapshot recorded per fetch |
 | **Parse** | HTML, RSS/Atom, sitemap, JSON | + PDF (isolated), JSON-LD/schema.org, llms.txt |
 | **Extract** | Text, links, metadata | + extraction contracts and drift alerts |
-| **Diff** | Content hash only | + versions, text/DOM diffs, change classification |
-| **Sink** | PostgreSQL documents | + WARC raw storage, pluggable sinks, pgvector |
+| **Diff** | Content hash only | + versions and text diffs (in 0.2.0), DOM diffs, change classification |
+| **Sink** | PostgreSQL documents | + WARC raw storage (in 0.2.0), pluggable sinks, pgvector |
 
 ### Design rules
 
@@ -398,6 +407,15 @@ When a run needs more than one worker or a different database pool, the runner b
 Each crawler process writes its own rotating `logs/crawler-<pid>.log` file. The worker PIDs are listed at startup and in the terminal monitor. Set `CRAWLER_LOG_TO_FILE=false` in the shell before starting the crawler to use console logging only. See the [crawler logging and restart guide](docs/worker-runtime/ADR-0057-per-process-crawler-logs.md).
 
 At startup each process logs a `RUN CONFIG` line with the resolved values and warns about settings that run slow: batch below 5, batch above concurrency, `--source-id` with `--forever`, and a run that needs close to Postgres `max_connections` (workers × (pool + overflow) + 10). The numbers behind each mode, the sizing formulas and the benchmark evidence are in [the recommended settings](config/docs/recommended_settings.md). The presets live in `RUN_MODES` in [`config/crawler.py`](config/crawler.py).
+
+### Upgrade from 0.1.0
+
+1. Stop all crawlers and indexers.
+2. Back up the database.
+3. Get the new code, then run `poetry install` and `poetry run alembic upgrade head`.
+4. Start the crawlers and indexers again.
+
+The text of every stored page becomes its version 1. Pages crawled before the upgrade have no saved original until their next full download, so `drishti raw show` and `drishti replay` cannot read them yet.
 
 ### Existing Developer's Eye databases
 
