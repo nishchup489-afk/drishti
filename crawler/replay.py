@@ -1,0 +1,362 @@
+"""Read saved originals again with today's parser, for `drishti replay`. Saves nothing."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from pathlib import Path
+
+import httpx
+from sqlalchemy import and_, func, not_, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+
+from crawler.frontier.scope import CrawlScope
+from crawler.page_versions import NoVersions, find_document
+from crawler.parser.parser import parse
+from crawler.policy_and_politeness.robots_policy import RobotsDecision
+from crawler.processing import EXTRACTOR_VERSION, ProcessedDocument, ProcessingResult, process
+from crawler.raw_show import read_visit
+from crawler.records import FetchRecord, StoredResponse
+from crawler.worker.jobs.resources import parse_resource
+from crawler.writer.documents import page_owned
+from crawler.writer.raw_pages import RawRecordMissing
+from db.models.crawl_attempt import CrawlAttempt
+from db.models.crawler_frontier import CrawlTarget
+from db.models.document_version import DocumentVersion
+from db.models.documents import Document
+
+OpenSession = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+_BATCH = 50
+# The summary names at most this many pages for each outcome.
+_MAX_LISTED = 20
+
+
+class CannotReplay(Exception):
+    """There is nothing to replay for this page. The message says why."""
+
+
+class Outcome(Enum):
+    """What came out for one page. The value is its line in the summary."""
+
+    SAME = "same text"
+    CHANGED = "would change"
+    NO_TEXT = "no text to save, as when it was crawled"
+    OTHER_ADDRESS = "not compared, because the saved text came from another address of the page"
+    MISSING = "original deleted or missing"
+    DAMAGED = "original damaged"
+    REJECTED = "rejected by today's parser"
+    REPLACED = "its address now brings another page"
+    STRUCTURED = "text came from a feed or an API"
+
+
+_READ = (Outcome.SAME, Outcome.CHANGED, Outcome.NO_TEXT, Outcome.OTHER_ADDRESS)
+_NOT_READ = (Outcome.MISSING, Outcome.DAMAGED, Outcome.REJECTED, Outcome.REPLACED)
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """The outcome for one page."""
+
+    url: str
+    outcome: Outcome
+    # The newest visit that was parsed. Its answer was read again.
+    visited_at: datetime
+    reason: str = ""
+    # Only for a page that would change: today's text, and the text saved from the same
+    # original if there is one. Today's text has no version number, because it is not saved.
+    new: DocumentVersion | None = None
+    old: DocumentVersion | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Totals:
+    """How many pages have an original to read, and how much is left out from the start."""
+
+    pages: int
+    without_original: int
+    structured: int
+    other_kinds: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Page:
+    target_id: int
+    address: str
+    # The newest visit that was parsed. It gives the headers and the final URL. None
+    # only if the original was deleted.
+    visit: CrawlAttempt | None
+    # The visit that stored the body: an earlier one if the body has not changed since.
+    source: CrawlAttempt
+
+    def position(self) -> tuple:
+        """Changes if the page is crawled again or a cleanup moves its record."""
+        return tuple((attempt.id, attempt.warc_file, attempt.warc_offset)
+                     for attempt in (self.visit, self.source) if attempt is not None)
+
+
+@dataclass(frozen=True, slots=True)
+class _Stored:
+    """The text that a document has now."""
+
+    url: str
+    content_hash: str
+    target_id: int | None
+    from_page: bool
+    version: DocumentVersion | None
+
+
+async def count_pages(session: AsyncSession) -> Totals:
+    """Count what replay_all() will read, and what it cannot or should not read."""
+    has_original = CrawlTarget.raw_attempt_id.is_not(None)
+    return Totals(*(await session.execute(select(
+        select(func.count(CrawlTarget.id)).where(CrawlTarget.kind == "page", has_original).scalar_subquery(),
+        select(func.count(Document.id))
+        .outerjoin(CrawlTarget, CrawlTarget.id == Document.last_crawl_target_id)
+        .where(page_owned(), CrawlTarget.raw_attempt_id.is_(None)).scalar_subquery(),
+        select(func.count(Document.id)).where(not_(page_owned())).scalar_subquery(),
+        select(func.count(CrawlTarget.id)).where(CrawlTarget.kind != "page", has_original).scalar_subquery(),
+    ))).one())
+
+
+async def replay_one(open_session: OpenSession, directory: Path, normalized_url: str) -> Result:
+    """Replay the newest original of one page. Raises NoVersions or CannotReplay."""
+    async with open_session() as session:
+        target_id, canonical_url = await _find_target(session, normalized_url)
+    async for results in _replay(open_session, directory, target_id):
+        # An address that brings another page now also has a result for the page it brought before.
+        return next((result for result in results if result.url == canonical_url), results[0])
+    raise CannotReplay("This page was deleted a moment ago")
+
+
+async def replay_all(open_session: OpenSession, directory: Path) -> AsyncIterator[list[Result]]:
+    """Replay the newest original of every page and yield the results, one page at a time.
+
+    No session is open while pages are read and parsed.
+    """
+    async for results in _replay(open_session, directory):
+        yield results
+
+
+async def _find_target(session: AsyncSession, normalized_url: str) -> tuple[int, str | None]:
+    """Return the address that the text of a page came from, and the canonical URL of the page."""
+    try:
+        document_id, canonical_url = await find_document(session, normalized_url)
+    except NoVersions:
+        # A page without text can have an original too, and today's parser may find text in it.
+        found = (await session.execute(
+            select(CrawlTarget.id, CrawlTarget.kind)
+            .where(CrawlTarget.normalized_url == normalized_url, CrawlTarget.raw_attempt_id.is_not(None))
+            .order_by(CrawlTarget.kind != "page", CrawlTarget.id).limit(1))).one_or_none()
+        if found is None:
+            raise
+        if found.kind != "page":
+            raise CannotReplay("This is a feed, a sitemap or an API address. Only web pages are replayed") from None
+        return found.id, None
+    target_id, original_id, from_page = (await session.execute(
+        select(CrawlTarget.id, CrawlTarget.raw_attempt_id, page_owned()).select_from(Document)
+        .outerjoin(CrawlTarget, CrawlTarget.id == Document.last_crawl_target_id)
+        .where(Document.id == document_id))).one()
+    if not from_page:
+        raise CannotReplay("The text of this page came from a feed or an API. Only web pages are replayed")
+    if target_id is None or original_id is None:
+        raise CannotReplay("This page has no original, because it was crawled before Drishti kept them")
+    return target_id, canonical_url
+
+
+async def _replay(
+    open_session: OpenSession, directory: Path, target_id: int | None = None,
+) -> AsyncIterator[list[Result]]:
+    last = 0
+    while True:
+        only = CrawlTarget.id > last if target_id is None else CrawlTarget.id == target_id
+        async with open_session() as session:
+            pages = await _load_pages(session, only)
+        if not pages:
+            return
+        last = pages[-1].target_id
+        while pages:
+            replayed = {page.target_id: _read_again(directory, page) for page in pages}
+            async with open_session() as session:
+                now = await _load_pages(session, CrawlTarget.id.in_(list(replayed)))
+                before = {page.target_id: page.position() for page in pages}
+                steady = [page for page in now if page.position() == before[page.target_id]]
+                documents = await _load_documents(session, steady, replayed)
+            for page in steady:
+                yield list(_compare(page, replayed[page.target_id], documents))
+            # Crawled or moved since the first look, so the text and the original may not belong together.
+            pages = [page for page in now if page.position() != before[page.target_id]]
+        if target_id is not None:
+            return
+
+
+async def _load_pages(session: AsyncSession, only) -> list[_Page]:
+    source, visit, candidate = aliased(CrawlAttempt), aliased(CrawlAttempt), aliased(CrawlAttempt)
+    # A 304 was never parsed. A 200 with the same body was parsed again, with its own headers.
+    newest = (
+        select(candidate.id)
+        .where(candidate.crawl_target_id == CrawlTarget.id, candidate.http_status == 200,
+               candidate.warc_file.is_not(None),
+               or_(candidate.id == CrawlTarget.raw_attempt_id,
+                   candidate.warc_refers_to_id == CrawlTarget.raw_attempt_id))
+        .order_by(candidate.started_at.desc(), candidate.id.desc())
+        .limit(1).correlate(CrawlTarget).scalar_subquery()
+    )
+    return [_Page(*row) for row in await session.execute(
+        select(CrawlTarget.id, CrawlTarget.normalized_url, visit, source)
+        .join(source, source.id == CrawlTarget.raw_attempt_id)
+        .outerjoin(visit, visit.id == newest)
+        .where(CrawlTarget.kind == "page", only)
+        .order_by(CrawlTarget.id).limit(_BATCH))]
+
+
+def _read_again(directory: Path, page: _Page) -> ProcessingResult | tuple[Outcome, str]:
+    """Do with the stored answer what the crawler does with a downloaded one, or say why not."""
+    if page.visit is None or page.source.warc_file is None:
+        return Outcome.MISSING, "its original was deleted"
+    # One bad page must not stop the others, so every error becomes a result.
+    try:
+        answer, body = read_visit(directory, page.visit, page.source)
+    except RawRecordMissing as error:
+        return Outcome.MISSING, str(error)
+    except Exception as error:
+        return Outcome.DAMAGED, str(error)
+    try:
+        fetched = _as_fetched(answer, body)
+        return process(parse_resource(
+            parser=parse, kind="page", fetched=fetched, content_type=fetched.headers.get("content-type", ""),
+            # These only choose the links and feed entries to follow.
+            allowed_hosts=(), scope=CrawlScope(), api_options={}, follow_entry_links=False, discover_sitemaps=False))
+    except Exception as error:
+        return Outcome.REJECTED, f"{type(error).__name__}: {error}"
+
+
+def _as_fetched(answer: StoredResponse, body: bytes) -> FetchRecord:
+    lines = (line.partition(b": ") for line in answer.head.split(b"\r\n")[1:])
+    headers = [(name, value) for name, _, value in lines]
+    return FetchRecord(
+        decision=RobotsDecision.ALLOW, reason="", requested_url=answer.url, final_url=answer.url, status_code=200,
+        # HTTPX joins repeated names and decodes the values, as it did for the crawler.
+        headers=dict(httpx.Headers(headers)), body=body)
+
+
+async def _load_documents(
+    session: AsyncSession, pages: Sequence[_Page], replayed: Mapping[int, ProcessingResult | tuple[Outcome, str]],
+) -> dict[str, _Stored]:
+    """Return the documents that the pages would write or have written, by canonical URL."""
+    urls = {url for page in pages for url in _saved_as(page)}
+    urls |= {document.canonical_url for page in pages
+             if isinstance(result := replayed[page.target_id], ProcessingResult) for document in result.documents}
+    newest = (select(func.max(DocumentVersion.version_no)).where(DocumentVersion.document_id == Document.id)
+              .correlate(Document).scalar_subquery())
+    return {row[0]: _Stored(*row) for row in await session.execute(
+        select(Document.canonical_url, Document.content_hash, Document.last_crawl_target_id, page_owned(),
+               DocumentVersion)
+        .outerjoin(DocumentVersion, and_(DocumentVersion.document_id == Document.id,
+                                         DocumentVersion.version_no == newest))
+        .where(or_(Document.canonical_url.in_(urls),
+                   Document.last_crawl_target_id.in_([page.target_id for page in pages])))
+        .order_by(Document.id))}
+
+
+def _telemetry(page: _Page) -> dict:
+    return (page.visit.telemetry if page.visit else None) or {}
+
+
+def _saved_as(page: _Page) -> list[str]:
+    """The canonical URLs under which the visit offered its text to the writer."""
+    return [document["canonical_url"] for document in _telemetry(page).get("documents", ())]
+
+
+def _compare(
+    page: _Page, replayed: ProcessingResult | tuple[Outcome, str], documents: Mapping[str, _Stored],
+) -> Iterator[Result]:
+    visited_at = (page.visit or page.source).started_at
+    if not isinstance(replayed, ProcessingResult):
+        outcome, reason = replayed
+        yield Result(page.address, outcome, visited_at, reason)
+        return
+    saved_as = _saved_as(page)
+    for skipped in replayed.skipped:
+        outcome = Outcome.REJECTED if saved_as else Outcome.NO_TEXT
+        yield Result(page.address, outcome, visited_at, skipped.details or str(skipped.reason))
+    for document in replayed.documents:
+        yield _compare_document(document, page, saved_as, documents, visited_at)
+    if saved_as and replayed.documents:
+        current = {*saved_as, *(document.canonical_url for document in replayed.documents)}
+        for stored in documents.values():
+            if stored.target_id == page.target_id and stored.from_page and stored.url not in current:
+                yield Result(stored.url, Outcome.REPLACED, visited_at, f"now {saved_as[0]}")
+
+
+def _compare_document(
+    document: ProcessedDocument, page: _Page, saved_as: list[str], documents: Mapping[str, _Stored],
+    visited_at: datetime,
+) -> Result:
+    url = document.canonical_url
+    moved = bool(saved_as) and url not in saved_as
+    stored = documents.get(saved_as[0] if moved else url)
+    # The saved text belongs to this original only if this address wrote it last.
+    own = stored is not None and stored.target_id == page.target_id and bool(saved_as)
+    if stored is not None and not stored.from_page:
+        return Result(url, Outcome.STRUCTURED, visited_at)
+    if stored is not None and saved_as and not moved:
+        # The writer adds a version under the same condition.
+        if stored.content_hash == document.content_hash:
+            return Result(url, Outcome.SAME, visited_at)
+        if not own:
+            return Result(url, Outcome.OTHER_ADDRESS, visited_at)
+    new = DocumentVersion(
+        fetched_at=visited_at, content_hash=document.content_hash, title=document.title,
+        description=document.description, body=document.body, extractor_version=EXTRACTOR_VERSION,
+        metadata_={"headings": document.headings, "code_blocks": document.code_blocks})
+    old = stored.version if stored is not None and own else None
+    if moved:
+        return Result(saved_as[0], Outcome.CHANGED, visited_at, f"would be saved as {url}", new, old)
+    return Result(url, Outcome.CHANGED, visited_at, "" if old else "had no text", new, old)
+
+
+class Summary:
+    """Counts the results of all pages and names some of them."""
+
+    def __init__(self, totals: Totals) -> None:
+        self._totals = totals
+        self._counts: Counter[Outcome] = Counter()
+        self._listed: defaultdict[Outcome, list[str]] = defaultdict(list)
+
+    def add(self, result: Result) -> None:
+        self._counts[result.outcome] += 1
+        listed = self._listed[result.outcome]
+        if len(listed) < _MAX_LISTED:
+            listed.append(result.url + (f" ({short(result.reason)})" if result.reason else ""))
+
+    def text(self) -> str:
+        """Write the counts, then the pages that would change or could not be replayed."""
+        counts, totals = self._counts, self._totals
+        read = [(counts[outcome], outcome.value) for outcome in _READ]
+        not_read = [(totals.without_original, "no original, because they were crawled before Drishti kept them"),
+                    *((counts[outcome], outcome.value) for outcome in _NOT_READ)]
+        skipped = [(totals.other_kinds, "feeds, sitemaps and API answers"),
+                   (totals.structured, Outcome.STRUCTURED.value)]
+        lines = []
+        for title, rows in (("Pages read again", read), ("Could not be replayed", not_read), ("Skipped", skipped)):
+            lines.append(f"{title}: {sum(count for count, _ in rows):,}")
+            # The two main numbers are shown even if they are zero.
+            lines += [f"{count:>9,}  {name}" for count, name in rows
+                      if count or name in (Outcome.SAME.value, Outcome.CHANGED.value)]
+        for outcome in (Outcome.CHANGED, *_NOT_READ):
+            if listed := self._listed[outcome]:
+                lines += ["", f"{outcome.value.capitalize()}:", *(f"  {line}" for line in listed)]
+                if more := counts[outcome] - len(listed):
+                    lines.append(f"  and {more:,} more")
+        return "\n".join(lines)
+
+
+def short(reason: str) -> str:
+    """Bound a reason, which can contain text of the page, to part of a line."""
+    line = " ".join(reason.split())
+    return line if len(line) <= 200 else line[:200] + "..."

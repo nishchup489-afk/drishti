@@ -4,7 +4,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 
 from crawler.page_noise import cut_noise, noise_names
@@ -240,6 +240,13 @@ def _text_of(version: DocumentVersion) -> PageText:
                     tuple(metadata.get("headings", ())), tuple(metadata.get("code_blocks", ())))
 
 
+def version_name(version: DocumentVersion) -> str:
+    """Name one side of a comparison, in front of its date."""
+    if version.version_no is None:
+        return "today's parser, original of"
+    return f"version {version.version_no},"
+
+
 def _change_lines(change: Change) -> list[str]:
     place = change.kind if change.heading is None else f'{change.kind}, under "{change.heading}"'
     if change.noise:
@@ -259,16 +266,27 @@ class Comparison:
 
 
 def compare_versions(old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> Comparison:
-    """Compare two versions. Without show_all, the closing says that noise is hidden."""
+    """Compare two versions. Without show_all, the closing says that noise is hidden.
+
+    A new version without a number is what today's parser makes of the same original.
+    """
     note = ()
     doubt = "A difference may come from Drishti and not from the page."
-    if None in (old.extractor_version, new.extractor_version):
+    replayed = new.version_no is None
+    if replayed:
+        note = ("Note: the original is the same. Every difference comes from how Drishti reads it.",)
+        if old.extractor_version == new.extractor_version:
+            note += (f"The parser version is still {new.extractor_version}, so no difference was expected.",)
+    elif None in (old.extractor_version, new.extractor_version):
         note = ("Note: Drishti does not know if it read both versions in the same way.", doubt)
     elif old.extractor_version != new.extractor_version:
         note = ("Note: the way Drishti reads pages changed between these two versions.", doubt)
 
     before, after = _text_of(old), _text_of(new)
     changes = compare_texts(before, after)
+    if replayed:
+        # The noise rules are about pages that change. Here the page is the same.
+        changes = [replace(change, noise=()) for change in changes]
     noise = [change for change in changes if change.noise]
     closing = []
     if noise:
@@ -285,7 +303,7 @@ def compare_versions(old: DocumentVersion, new: DocumentVersion, *, show_all: bo
 def diff_text(canonical_url: str, old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> str:
     """Write what changed between two versions as plain text. Noise is shown only with show_all."""
     comparison = compare_versions(old, new, show_all=show_all)
-    lines = [f"URL:  {canonical_url}", *(f"{name} version {version.version_no}, {utc_text(version.fetched_at)}"
+    lines = [f"URL:  {canonical_url}", *(f"{name} {version_name(version)} {utc_text(version.fetched_at)}"
                                          for name, version in (("From:", old), ("To:  ", new)))]
     if comparison.note:
         lines += ["", *comparison.note]
@@ -294,5 +312,5 @@ def diff_text(canonical_url: str, old: DocumentVersion, new: DocumentVersion, *,
             lines += _change_lines(change)
     lines.append("")
     if all(change.noise for change in comparison.changes):
-        lines.append("No real changes.")
+        lines.append("No changed lines." if new.version_no is None else "No real changes.")
     return "\n".join([*lines, *comparison.closing]).rstrip("\n")

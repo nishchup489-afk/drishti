@@ -105,7 +105,7 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 
 The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 
-Done: 1.1, 1.2 and 1.4. In 1.5, the command is done and the `change` table is open. Order of the rest: 1.5, 1.6, 1.3, 1.7, 1.8, then the exit criteria.
+Done: 1.1, 1.2 and 1.4. In 1.5, the command is done and the `change` table is open. In 1.3, the preview is done and saving is open. Order of the rest: 1.3, 1.5, 1.6, 1.7, 1.8, then the exit criteria.
 
 ### 1.1 Conditional GET
 
@@ -142,10 +142,14 @@ Done: 1.1, 1.2 and 1.4. In 1.5, the command is done and the `change` table is op
 - **Done when:** any stored version can be traced back to its exact raw response, as long as `drishti raw clean` has not deleted it.
 
 ### 1.3 Replay
-- [ ] CLI `drishti replay --from-warc <file> --parser html-v2`: re-runs Parse → Process → Write with no network access
+
+[Project log](0-project-log/M1/1.3/replay-preview.md) · [ADR-0063](docs/document-writer/ADR-0063-preview-what-todays-parser-would-change.md)
+
+- [x] Part 1: `drishti replay [url]` runs Parse → Process on the newest saved originals with no network access, and shows what would change without saving it
+- [ ] Part 2: `drishti replay --apply` saves the changed text as a new version
 - [x] Record `extractor_version` on every new version (done in 1.4)
 - [ ] Record `extractor_version` on every document
-- [ ] Test: replaying the same WARC twice gives identical output
+- [x] Test: replaying the same originals twice gives identical output
 - **Done when:** changing the extractor and re-running it over stored WARCs needs zero new fetches.
 
 ### 1.4 Page versions

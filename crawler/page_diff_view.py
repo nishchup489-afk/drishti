@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.text import Text
 
-from crawler.page_diff import Change, compare_versions, too_frequent
+from crawler.page_diff import Change, compare_versions, too_frequent, version_name
 from crawler.raw_show import terminal_text
 from db.models.document_version import DocumentVersion
 
@@ -44,7 +44,7 @@ class DiffView:
         yield Text(_safe(self.canonical_url), style="cyan")
         for name, version in (("From", self.old), ("To  ", self.new)):
             moment = version.fetched_at.astimezone(timezone.utc)
-            yield Text(f"{name} version {version.version_no}, {moment.day} {moment:%b %Y, %H:%M} UTC")
+            yield Text(f"{name} {version_name(version)} {moment.day} {moment:%b %Y, %H:%M} UTC")
         summary = Text()
         if real:
             summary.append(f"{len(real)} change{'s' if len(real) > 1 else ''}", style="bold")
@@ -52,7 +52,7 @@ class DiffView:
             summary.append(f" -{sum(len(change.removed) for change in real)}", style=_REMOVED)
             summary.append(" lines")
         else:
-            summary.append("No real changes", style="bold cyan")
+            summary.append("No changed lines" if self.new.version_no is None else "No real changes", style="bold cyan")
         if small:
             summary.append(f"  {small} small change{'s' if small > 1 else ''} {'shown' if self.show_all else 'hidden'}")
         yield summary

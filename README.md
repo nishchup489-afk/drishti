@@ -226,6 +226,7 @@ Commands:
 | `poetry run drishti monitor` | Watch the crawl from a read-only terminal dashboard |
 | `poetry run drishti versions <url>` | List the [saved versions](#list-the-versions-of-a-page) of a page's text |
 | `poetry run drishti diff <url>` | Show [what changed](#show-what-changed-on-a-page) between two versions |
+| `poetry run drishti replay` | Preview what [today's parser](#preview-a-parser-change) would change in saved pages |
 | `poetry run drishti raw show <url>` | Show the [original response](#show-a-stored-page) of a crawled page |
 | `poetry run drishti raw clean` | List [replaced originals](#delete-replaced-originals) that can go; `--apply` deletes them |
 
@@ -267,6 +268,26 @@ Table · Plans
 `-` marks a removed line, in red, and `+` an added one, in green. If a removed and an added line clearly belong together, the words that differ are marked, here `$20` and `$25`. Set `NO_COLOR=1` to turn the colors off. In a file or a pipe, the output is plain UTF-8 text with a simpler layout.
 
 Choose other versions with `--from 1 --to 3`. The older one always comes first. Small changes without meaning are hidden, but always counted, and `--all` shows them. If a hidden change was important, or shown noise annoys you, [add the page as an example](tests/crawler/page_diff/README.md). [ADR-0062](docs/document-writer/ADR-0062-show-changes-and-hide-only-certain-noise.md) has the rules.
+
+### Preview a parser change
+
+`drishti replay` reads the newest saved original of every page again with today's parser. It downloads nothing and saves nothing:
+
+```text
+> poetry run drishti replay
+Pages read again: 400
+      399  same text
+        1  would change
+Could not be replayed: 0
+Skipped: 0
+
+Would change:
+  https://example.com/prices
+
+This was a preview. Nothing was saved.
+```
+
+With a URL, it shows the difference for that page. Pages that cannot be replayed are counted with the reason. [ADR-0063](docs/document-writer/ADR-0063-preview-what-todays-parser-would-change.md) has the details.
 
 ### Show a stored page
 
