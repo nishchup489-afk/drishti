@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import sys
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -15,7 +17,7 @@ from typing import Annotated, Any
 import typer
 from asyncpg import PostgresError
 from rich.console import Console
-from rich.progress import Progress
+from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, TimeRemainingColumn
 from rich.table import Table
 from rich.text import Text
 from sqlalchemy import text
@@ -29,6 +31,7 @@ from textual.widgets import DataTable, Footer, Label, Static
 from textual.worker import Worker
 
 from config.crawler import REPLACED_ORIGINAL_PERIOD, WARC_DIRECTORY
+from crawler._worker_processes import MAX_PROCESSES
 from crawler.frontier.urls import normalize_url
 from crawler.page_diff import diff_text
 from crawler.page_diff_view import DiffView
@@ -45,6 +48,8 @@ from db.models.document_version import DocumentVersion
 
 
 QUERY_ERRORS = (OSError, SQLAlchemyError, PostgresError)
+# Each process needs memory, and many computers have more cores than memory for them.
+_MAX_DEFAULT_CORES = 16
 CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 WORKER_COLUMNS = (("Status", 7), ("Heartbeat", 9), ("Active", 6), ("Host / PID", 28))
 FAILURE_COLUMNS = (("Time UTC", 8), ("Outcome", 7), ("HTTP", 4), ("Source", 13), ("URL", 33))
@@ -345,16 +350,20 @@ async def _replay_one(normalized_url: str) -> Result:
         await engine.dispose()
 
 
-async def _replay_all() -> Summary:
+async def _replay_all(cores: int) -> Summary:
     engine.echo = False
     try:
         async with read_only_session() as session:
             totals = await count_pages(session)
         summary = Summary(totals)
         # Shown only in a terminal, and removed at the end.
-        with Progress(console=Console(stderr=True), transient=True, disable=not sys.stderr.isatty()) as progress:
-            task = progress.add_task("Reading pages", total=totals.pages)
-            async for results in replay_all(read_only_session, WARC_DIRECTORY):
+        with Progress(
+            TextColumn("Reading pages"), BarColumn(), TextColumn("{task.completed:,} of {task.total:,} pages"),
+            TaskProgressColumn(), TimeRemainingColumn(),
+            console=Console(stderr=True), transient=True, disable=not sys.stderr.isatty(),
+        ) as progress:
+            task = progress.add_task("", total=totals.pages)
+            async for results in replay_all(read_only_session, WARC_DIRECTORY, cores=max(1, min(cores, totals.pages))):
                 for result in results: summary.add(result)
                 progress.advance(task)
         return summary
@@ -480,20 +489,32 @@ def _print_text(text: str) -> None:
 @app.command()
 def replay(
     url: Annotated[str | None, typer.Argument(help="Page URL. Without it, every page is read.")] = None,
+    cores: Annotated[int | None, typer.Option(help=(
+        "Processor cores to use for all pages. Without this option, half of the available ones, "
+        f"but at most {_MAX_DEFAULT_CORES}. A single page always uses one."))] = None,
 ) -> None:
     """Preview what today's parser would change in the saved text of pages.
 
     Reads the newest saved original of each page again, without downloading anything.
     Only web pages are read, not feeds, sitemaps or API answers. Nothing is saved.
     """
+    available = min(os.process_cpu_count() or 1, MAX_PROCESSES)
+    if cores is None:
+        cores = min(max(1, available // 2), _MAX_DEFAULT_CORES)
+    elif not 1 <= cores <= available:
+        raise typer.BadParameter(
+            f"{cores} is not possible. Use a number from 1 to {available}, the available cores.", param_hint="--cores")
     try:
         if url is None:
-            summary = asyncio.run(_replay_all(), loop_factory=_LOOP_FACTORY)
+            summary = asyncio.run(_replay_all(cores), loop_factory=_LOOP_FACTORY)
             _print_text(f"{summary.text()}\n\nThis was a preview. Nothing was saved.")
             return
         result = asyncio.run(_replay_one(_normalized(url)), loop_factory=_LOOP_FACTORY)
     except (NoVersions, CannotReplay) as error:
         raise _fail(str(error)) from None
+    except BrokenProcessPool:
+        raise _fail("A process that reads pages ended unexpectedly, perhaps because the memory was full. "
+                    "Not all pages were read. Try again with a smaller number for --cores") from None
     except QUERY_ERRORS as error:
         raise _fail(database_error(error)) from None
     _print_result(result)
