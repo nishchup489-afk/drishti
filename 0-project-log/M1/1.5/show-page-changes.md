@@ -1,13 +1,13 @@
 # History 1.5 — Show what changed on a page
 
-December 28, 2026 · Status: both commands done, real pages and the `change` table open.
+December 29, 2026 · Status: both commands done and tried on real pages, the `change` table open.
 
 ## What was built
 
 `drishti diff <url>` shows what changed between two saved versions of a page and leaves out noise. [ADR-0062](../../../docs/document-writer/ADR-0062-show-changes-and-hide-only-certain-noise.md) has the rules and the reasons.
 
 1. The comparison goes line by line. Each change has a kind (heading, code, table or text) and the heading above it. [Comparison](../../../crawler/page_diff.py)
-2. Five kinds of noise are hidden: last updated date, publication date, copyright year, view or comment count, and spacing. The output always says how many changes were hidden and why. [Rules](../../../crawler/page_noise.py)
+2. Six kinds of noise are hidden: last updated date, publication date, copyright year, view or comment count, relative time, and spacing. The output always says how many changes were hidden and why. [Rules](../../../crawler/page_noise.py)
 3. `--from` and `--to` choose the versions. `--all` shows the noise too. [Command](../../../crawler/monitor.py)
 4. Pairs of example pages are plain files, and a new folder is a new test. [How to add one](../../../tests/crawler/page_diff/README.md)
 5. In a terminal, the output has colors, wrapped lines and marks on the words that differ. A file or a pipe gets plain text. [Terminal view](../../../crawler/page_diff_view.py)
@@ -17,14 +17,18 @@ Nothing is stored, and the crawler works as before. There is no execution plan, 
 
 ## What is open
 
-The `change` table, filled while crawling, comes after the rules were tried on real pages. They decide what will be recorded, so they should be right first. `drishti changes` is the tool for that: it finds the pages, and `--all` shows what was hidden.
+The `change` table, filled while crawling. The rules decide what it will record, so they were tried on real pages first.
 
 ## Measured result
 
 A typical page takes 4 ms and a page of 216 KB takes 86 ms. The terminal view adds 2 ms and 11 ms. With 20,000 versions of 13 KB, `drishti changes` takes 2.3 seconds, and 5.4 seconds if no change is real.
 
+On 86 pairs of older copies of real pages, 64 had changes. All 27 changes that are hidden now are noise. With the first rules, 8 of 9 were not certain. [EXP-0014](../../../docs/document-writer/EXP-0014-noise-rules-on-real-pages.md)
+
 ## Cases that needed care
 
+- **Counters of different articles were compared.** In a list, `8 comments` of an old article became `11 comments` of a new one. A line that occurs more than once is now hidden only if the lines above it are the same.
+- **"2 days ago" can be news.** It is hidden only if it grew by the time between the visits.
 - **Equal lines made `difflib` very slow.** A page of 3,000 equal lines took three minutes. With a limit on the pairs it looks at, it takes 0.02 seconds.
 - **A table can look like noise.** `1,000 views` in a price table is a limit, not a counter. Dates and counts in tables are always shown.
 - **A heading can be a date.** `Updated 3 May 2026` names an entry in a changelog. Dates and counts in titles and headings are always shown.

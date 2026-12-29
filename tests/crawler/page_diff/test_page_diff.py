@@ -1,4 +1,5 @@
 """Differences between two texts, for cases that a pair of small HTML pages does not cover."""
+from datetime import timedelta
 from time import perf_counter
 
 import pytest
@@ -10,9 +11,13 @@ def text(body, **parts):
     return PageText("Title", None, body, **parts)
 
 
+def compare(old, new, **elapsed):
+    return compare_texts(old, new, timedelta(**(elapsed or {"days": 1})))
+
+
 def names(old, new, **parts):
     """The noise names of the only change between two bodies. Empty means that it is shown."""
-    [change] = compare_texts(text(old, **parts), text(new, **parts))
+    [change] = compare(text(old, **parts), text(new, **parts))
     return change.noise
 
 
@@ -97,6 +102,39 @@ def test_change_that_only_looks_small_is_shown(old, new):
     assert names(old, new) == ()
 
 
+@pytest.mark.parametrize("old, new, elapsed", [
+    ("10 days ago", "15 days ago", {"days": 5}),
+    ("a day ago", "2 weeks ago", {"days": 14}),
+    # Some sites round 25 days up to a month.
+    ("20 days ago", "1 month ago", {"days": 5}),
+    ("just in (59 minutes ago)", "just in (an hour ago)", {"minutes": 2}),
+    ("8 May 2026; 23 hours ago", "8 May 2026; 1 day ago", {"hours": 1}),
+    ("By Ana · 11 months ago", "By Ana · 1 year ago", {"days": 30}),
+    ("Ended 1 year and 11 months ago", "Ended 2 years ago", {"days": 30}),
+    ("Version 3 | Ended 2 months and 1 week ago", "Version 3 | Ended 2 months and 2 weeks ago", {"days": 7}),
+    ("Version 3 | 3 days ago | Ana", "Version 3 | 1 month ago | Ana", {"days": 30}),
+    # The newer version can also be given first.
+    ("15 days ago", "10 days ago", {"days": -5}),
+])
+def test_time_that_passed_between_the_visits_is_hidden(old, new, elapsed):
+    [change] = compare(text(old), text(new), **elapsed)
+    assert change.noise == ("relative time",)
+
+
+@pytest.mark.parametrize("old, new, elapsed", [
+    pytest.param("9 days ago", "2 days ago", {"days": 5}, id="something new happened"),
+    pytest.param("2 days ago", "30 days ago", {"days": 5}, id="more time than passed"),
+    pytest.param("2 days ago", "3 days ago", {"days": 30}, id="less time than passed"),
+    pytest.param("Restore files from up to 7 days ago", "Restore files from up to 14 days ago", {"days": 7}, id="limit"),
+    pytest.param("Ends in 9 days", "Ends in 4 days", {"days": 5}, id="future"),
+    pytest.param("Ended 9 days ago | $10", "Ended 14 days ago | $12", {"days": 5}, id="price in the same row"),
+    pytest.param("Updated 3 May 2026 | 9 days ago", "Updated 4 May 2026 | 14 days ago", {"days": 5}, id="date in a table"),
+])
+def test_time_that_may_mean_something_is_shown(old, new, elapsed):
+    [change] = compare(text(old), text(new), **elapsed)
+    assert change.noise == ()
+
+
 @pytest.mark.parametrize("old, new", [
     ("Updated 3 May 2026", "Updated 4 May 2026"), ("5 views", "6 views"), ("a  b", "a b"), ("x\n\ny", "x\ny"),
     ("x ", "x"), ("\tx", "    x"),
@@ -104,23 +142,23 @@ def test_change_that_only_looks_small_is_shown(old, new):
     ("Updated 3 May 2026\u2028x", "Updated 4 May 2026\u2028x"),
 ])
 def test_nothing_is_hidden_in_code(old, new):
-    assert not [change.noise for change in compare_texts(
+    assert not [change.noise for change in compare(
         text(old, code_blocks=(old,)), text(new, code_blocks=(new,))) if change.noise]
 
 
 def test_line_that_may_be_code_is_compared_exactly():
     # The same line is a paragraph and code, so it is not certain which one lost its spaces.
-    [change] = compare_texts(text("a  b\nx\na  b", code_blocks=("a  b",)), text("a  b\nx\na b", code_blocks=("a  b",)))
+    [change] = compare(text("a  b\nx\na  b", code_blocks=("a  b",)), text("a  b\nx\na b", code_blocks=("a  b",)))
     assert change == Change("Text", None, ("a  b",), ("a b",))
 
 
 def test_spaces_are_shown_if_only_one_side_may_be_code():
-    changes = compare_texts(text("a b\nx\na b", code_blocks=("a b",)), text("a  b\nx\na  b"))
+    changes = compare(text("a b\nx\na b", code_blocks=("a b",)), text("a  b\nx\na  b"))
     assert [(change.removed, change.added, change.noise) for change in changes] == [(("a b",), ("a  b",), ())] * 2
 
 
 def test_code_that_became_text_with_other_spaces_is_shown():
-    changes = compare_texts(text("a b", code_blocks=("a b",)), text("a  b"))
+    changes = compare(text("a b", code_blocks=("a b",)), text("a  b"))
     assert changes == [Change("Code", None, ("a b",), ()), Change("Text", None, (), ("a  b",))]
 
 
@@ -130,31 +168,31 @@ def test_code_that_became_text_with_other_spaces_is_shown():
     pytest.param("Home | Note", {}, id="one line with a bar"),
 ])
 def test_uncertain_kind_is_text(body, parts):
-    [change] = compare_texts(text(body, **parts), text(""))
+    [change] = compare(text(body, **parts), text(""))
     assert change.kind == "Text" and change.removed == tuple(body.split("\n"))
 
 
 def test_heading_with_inline_tags_is_found():
     # The parser saves such a heading with spaces around the tags.
-    [change] = compare_texts(text("The run() method\none", headings=("The run () method",)),
+    [change] = compare(text("The run() method\none", headings=("The run () method",)),
                              text("The run() method\ntwo", headings=("The run () method",)))
     assert change.heading == "The run() method"
 
 
 @pytest.mark.parametrize("empty", [None, ""])
 def test_empty_body(empty):
-    assert compare_texts(text(empty), text(empty)) == []
-    assert compare_texts(text(empty), text("Hello")) == [Change("Text", None, (), ("Hello",))]
-    assert compare_texts(text("Hello"), text(empty)) == [Change("Text", None, ("Hello",), ())]
+    assert compare(text(empty), text(empty)) == []
+    assert compare(text(empty), text("Hello")) == [Change("Text", None, (), ("Hello",))]
+    assert compare(text("Hello"), text(empty)) == [Change("Text", None, ("Hello",), ())]
 
 
 def test_description_that_appears_is_shown():
-    assert compare_texts(PageText("T", None, "x"), PageText("T", "About", "x")) == [Change("Description", None, (), ("About",))]
+    assert compare(PageText("T", None, "x"), PageText("T", "About", "x")) == [Change("Description", None, (), ("About",))]
 
 
 def test_date_line_of_a_new_entry_is_shown():
     old = "Entry 1\nPublished 1 May 2026"
-    [change] = compare_texts(text(old), text(f"Entry 2\nPublished 2 May 2026\n{old}"))
+    [change] = compare(text(old), text(f"Entry 2\nPublished 2 May 2026\n{old}"))
     assert change == Change("Text", None, (), ("Entry 2", "Published 2 May 2026"))
 
 
@@ -173,7 +211,7 @@ def _table(marker):
 ])
 def test_large_page_stays_fast(old, new, count):
     start = perf_counter()
-    changes = compare_texts(text(old), text(new))
+    changes = compare(text(old), text(new))
     # Takes well under a second. Without the limit, the last case takes minutes.
     assert perf_counter() - start < 10
     assert len(changes) == count

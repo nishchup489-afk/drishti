@@ -50,6 +50,7 @@ to refresh this index as Markdown pages change.
 - [Show changes between versions line by line and hide only what is certainly noise](../docs/document-writer/ADR-0062-show-changes-and-hide-only-certain-noise.md)
 - [Preview what today's parser would change by reading saved originals again](../docs/document-writer/ADR-0063-preview-what-todays-parser-would-change.md)
 - [Save the result of a replay only if a newer parser is the only reason for it](../docs/document-writer/ADR-0064-save-replayed-text-only-for-parser-changes.md)
+- [Whether the noise rules hide only noise on real pages](../docs/document-writer/EXP-0014-noise-rules-on-real-pages.md)
 - [Thin pages and competing sources replaced richer content and ownership](../docs/document-writer/INC-0037-thin-pages-and-competing-sources-replaced-content.md)
 - [Document persistence and availability](../docs/document-writer/overview.md)
 - [Stream bounded responses through a policy-approved single-hop transport](../docs/fetcher/ADR-0016-bounded-hop-fetching.md)

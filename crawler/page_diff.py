@@ -5,6 +5,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from difflib import SequenceMatcher
 
 from crawler.page_noise import cut_noise, noise_names
@@ -54,13 +55,16 @@ class _Line:
     noise: tuple[tuple[str, str], ...] = ()
 
 
-def compare_texts(old: PageText, new: PageText) -> list[Change]:
-    """Return every difference in page order. Changes that are only noise have noise set."""
+def compare_texts(old: PageText, new: PageText, elapsed: timedelta) -> list[Change]:
+    """Return every difference in page order. Changes that are only noise have noise set.
+
+    The time between the two visits is elapsed.
+    """
     changes = []
     for kind, before, after in (("Title", old.title, new.title),
                                 ("Description", old.description, new.description)):
-        changes += _compare(_short_text(before, kind), _short_text(after, kind))
-    return changes + _compare(_body_lines(old), _body_lines(new))
+        changes += _compare(_short_text(before, kind), _short_text(after, kind), elapsed)
+    return changes + _compare(_body_lines(old), _body_lines(new), elapsed)
 
 
 def _short_text(text: str | None, kind: str) -> list[_Line]:
@@ -109,10 +113,10 @@ def _body_lines(page: PageText) -> list[_Line]:
         if in_table and line.kind == "Text" and line.sure:
             line.kind = "Table"
         # Here a date or a number may be the content itself, so no noise rule applies.
-        if in_table or line.kind == "Heading" or not line.sure:
+        if line.kind == "Heading" or not line.sure:
             line.key = " ".join(line.text.split())
         else:
-            line.key, line.noise = cut_noise(line.text)
+            line.key, line.noise = cut_noise(line.text, in_table=in_table)
     return lines
 
 
@@ -165,19 +169,27 @@ def _in_table(before: str, line: str, after: str) -> bool:
             or _has_cells(line) and (_has_cells(before) or _has_cells(after)))
 
 
-def _compare(old: list[_Line], new: list[_Line]) -> list[Change]:
+def _compare(old: list[_Line], new: list[_Line], elapsed: timedelta) -> list[Change]:
     changes = []
     old_keys, new_keys = [line.key for line in old], [line.key for line in new]
     matcher = SequenceMatcher(too_frequent(old_keys, new_keys, _MAX_PAIRS).__contains__, old_keys, new_keys, autojunk=False)
+    in_old, in_new = Counter(old_keys), Counter(new_keys)
+    # Whether the two lines above are certainly the same line of the page. The top is.
+    same = True
     for tag, old_start, old_end, new_start, new_end in matcher.get_opcodes():
         before, after = old[old_start:old_end], new[new_start:new_end]
         if tag == "equal":
             for one, other in zip(before, after):
-                changes += _compare_same_key(one, other)
-        elif _only_spacing(before, after):
+                # A list of articles has many lines such as "8 comments". Two of them belong to
+                # the same article only if every line above, up to one that occurs once, is the same.
+                same = in_old[one.key] == in_new[other.key] == 1 or same
+                changes += _compare_same_key(one, other, elapsed, same_place=same)
+            continue
+        if _only_spacing(before, after):
             changes.append(_noise(before, after, ("spacing",)))
         else:
             changes += _changes(before, after)
+        same = False
     return changes
 
 
@@ -200,7 +212,7 @@ def too_frequent(old: list[str], new: list[str], max_pairs: int) -> set[str]:
     return frequent
 
 
-def _compare_same_key(old: _Line, new: _Line) -> list[Change]:
+def _compare_same_key(old: _Line, new: _Line, elapsed: timedelta, *, same_place: bool) -> list[Change]:
     # A line that became a heading or code, or no longer is one
     if old.kind != new.kind and old.sure and new.sure and {old.kind, new.kind} & {"Heading", "Code"}:
         return _changes([old], [new])
@@ -208,8 +220,8 @@ def _compare_same_key(old: _Line, new: _Line) -> list[Change]:
         return []
     if old.code or new.code:
         return _changes([old], [new])
-    names = noise_names(old.noise, new.noise)
-    if names is None:
+    names = noise_names(old.noise, new.noise, elapsed)
+    if names is None or names and not same_place:
         return _changes([old], [new])
     return [_noise([old], [new], names or ("spacing",))]
 
@@ -292,7 +304,7 @@ def compare_versions(
         note = ("Note: the way Drishti reads pages changed between these two versions.", doubt)
 
     before, after = _text_of(old), _text_of(new)
-    changes = compare_texts(before, after)
+    changes = compare_texts(before, after, new.fetched_at - old.fetched_at)
     if preview or replayed:
         # The noise rules are about pages that change. Here it is the parser.
         changes = [replace(change, noise=()) for change in changes]
