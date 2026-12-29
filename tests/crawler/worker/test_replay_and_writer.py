@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from crawler import replay as replay_module
 from crawler.frontier.repository import enqueue_targets
 from crawler.parser import parser as page_parser
-from crawler.replay import Outcome
+from crawler.replay import Outcome, replay_all
 from crawler.writer.documents import store_documents
 from db.models.document_version import DocumentVersion
 from db.schemas.crawler_frontier import CrawlTargetCreate
@@ -180,7 +180,7 @@ async def test_preview_says_what_the_writer_would_save(site, monkeypatch, histor
     monkeypatch.setattr(replay_module, "_read_again", noted)
     with PARSERS[today](pages):
         # One list for each address, in the order of the addresses.
-        previews = [results async for results in replay_module._replay(site.factory, site.directory)]
+        previews = [results async for results in replay_all(site.factory, site.directory, cores=1)]
     assert len(previews) == len(replayed) > 0
 
     for results, (target_id, processed) in zip(previews, sorted(replayed.items())):
