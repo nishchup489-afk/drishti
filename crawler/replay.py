@@ -1,19 +1,23 @@
 """Read saved originals again with today's parser, for `drishti replay`. Saves nothing."""
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+import asyncio
+from collections import Counter, defaultdict, deque
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from math import ceil
 from pathlib import Path
 
 import httpx
-from sqlalchemy import and_, func, not_, or_, select
+from sqlalchemy import and_, func, not_, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from crawler._worker_processes import worker_processes
 from crawler.frontier.scope import CrawlScope
 from crawler.page_versions import NoVersions, find_document
 from crawler.parser.parser import parse
@@ -67,10 +71,12 @@ class Result:
     # The newest visit that was parsed. Its answer was read again.
     visited_at: datetime
     reason: str = ""
-    # Only for a page that would change: today's text, and the text saved from the same
-    # original if there is one. Today's text has no version number, because it is not saved.
+    # Only for a page that would change: today's text, and the saved text if there is one.
+    # Today's text has no version number, because it is not saved.
     new: DocumentVersion | None = None
     old: DocumentVersion | None = None
+    # Whether the saved text was read from the original that was read again now.
+    same_original: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,12 +139,14 @@ async def replay_one(open_session: OpenSession, directory: Path, normalized_url:
     raise CannotReplay("This page was deleted a moment ago")
 
 
-async def replay_all(open_session: OpenSession, directory: Path) -> AsyncIterator[list[Result]]:
+async def replay_all(open_session: OpenSession, directory: Path, *, cores: int) -> AsyncIterator[list[Result]]:
     """Replay the newest original of every page and yield the results, one page at a time.
 
-    No session is open while pages are read and parsed.
+    With more than one core, as many other processes read and parse the pages. The
+    results and their order stay the same. A batch of pages has no session open while
+    it is read and parsed. Raises BrokenProcessPool if one of the processes dies.
     """
-    async for results in _replay(open_session, directory):
+    async for results in _replay(open_session, directory, cores=cores):
         yield results
 
 
@@ -169,29 +177,64 @@ async def _find_target(session: AsyncSession, normalized_url: str) -> tuple[int,
 
 
 async def _replay(
-    open_session: OpenSession, directory: Path, target_id: int | None = None,
+    open_session: OpenSession, directory: Path, target_id: int | None = None, *, cores: int = 1,
 ) -> AsyncIterator[list[Result]]:
-    last = 0
-    while True:
-        only = CrawlTarget.id > last if target_id is None else CrawlTarget.id == target_id
+    # With one batch at a time, most cores would be idle at its end. The limit also
+    # bounds how many pages are in memory.
+    at_once = 1 if cores == 1 else 2 + ceil(2 * cores / _BATCH)
+    batches: deque[asyncio.Task[list[list[Result]]]] = deque()
+    only = true() if target_id is None else CrawlTarget.id == target_id
+    more = True
+    with nullcontext() if cores == 1 else worker_processes(cores) as pool:
+        try:
+            while more or batches:
+                if more and len(batches) < at_once:
+                    async with open_session() as session:
+                        pages = await _load_pages(session, only)
+                    more = len(pages) == _BATCH
+                    if pages:
+                        only = CrawlTarget.id > pages[-1].target_id
+                        batches.append(asyncio.create_task(_replay_batch(open_session, directory, pages, pool)))
+                    continue
+                # On Windows, Ctrl+C is noticed only when something wakes the event loop.
+                while not batches[0].done():
+                    await asyncio.wait([batches[0]], timeout=0.2)
+                for results in batches.popleft().result(): yield results
+        finally:
+            for batch in batches: batch.cancel()
+            await asyncio.gather(*batches, return_exceptions=True)
+
+
+async def _replay_batch(
+    open_session: OpenSession, directory: Path, pages: Sequence[_Page], pool: ProcessPoolExecutor | None,
+) -> list[list[Result]]:
+    results = []
+    while pages:
+        replayed = await _read_pages(directory, pages, pool)
         async with open_session() as session:
-            pages = await _load_pages(session, only)
-        if not pages:
-            return
-        last = pages[-1].target_id
-        while pages:
-            replayed = {page.target_id: _read_again(directory, page) for page in pages}
-            async with open_session() as session:
-                now = await _load_pages(session, CrawlTarget.id.in_(list(replayed)))
-                before = {page.target_id: page.position() for page in pages}
-                steady = [page for page in now if page.position() == before[page.target_id]]
-                documents = await _load_documents(session, steady, replayed)
-            for page in steady:
-                yield list(_compare(page, replayed[page.target_id], documents))
-            # Crawled or moved since the first look, so the text and the original may not belong together.
-            pages = [page for page in now if page.position() != before[page.target_id]]
-        if target_id is not None:
-            return
+            now = await _load_pages(session, CrawlTarget.id.in_(list(replayed)))
+            before = {page.target_id: page.position() for page in pages}
+            steady = [page for page in now if page.position() == before[page.target_id]]
+            documents = await _load_documents(session, steady, replayed)
+        results += [list(_compare(page, replayed[page.target_id], documents)) for page in steady]
+        # Crawled or moved since the first look, so the text and the original may not belong together.
+        pages = [page for page in now if page.position() != before[page.target_id]]
+    return results
+
+
+async def _read_pages(
+    directory: Path, pages: Sequence[_Page], pool: ProcessPoolExecutor | None,
+) -> dict[int, ProcessingResult | tuple[Outcome, str]]:
+    if pool is not None:
+        loop = asyncio.get_running_loop()
+        return dict(zip([page.target_id for page in pages], await asyncio.gather(
+            *(loop.run_in_executor(pool, _read_again, directory, page) for page in pages))))
+    replayed = {}
+    for page in pages:
+        replayed[page.target_id] = _read_again(directory, page)
+        # Ctrl+C takes effect here.
+        await asyncio.sleep(0)
+    return replayed
 
 
 async def _load_pages(session: AsyncSession, only) -> list[_Page]:
@@ -284,13 +327,14 @@ def _compare(
     for skipped in replayed.skipped:
         outcome = Outcome.REJECTED if saved_as else Outcome.NO_TEXT
         yield Result(page.address, outcome, visited_at, skipped.details or str(skipped.reason))
-    for document in replayed.documents:
-        yield _compare_document(document, page, saved_as, documents, visited_at)
-    if saved_as and replayed.documents:
-        current = {*saved_as, *(document.canonical_url for document in replayed.documents)}
-        for stored in documents.values():
-            if stored.target_id == page.target_id and stored.from_page and stored.url not in current:
-                yield Result(stored.url, Outcome.REPLACED, visited_at, f"now {saved_as[0]}")
+    if not replayed.documents:
+        return
+    results = [_compare_document(document, page, saved_as, documents, visited_at) for document in replayed.documents]
+    yield from results
+    current = {result.url for result in results}
+    for stored in documents.values():
+        if stored.target_id == page.target_id and stored.from_page and stored.url not in current:
+            yield Result(stored.url, Outcome.REPLACED, visited_at, f"now {results[0].url}")
 
 
 def _compare_document(
@@ -298,26 +342,35 @@ def _compare_document(
     visited_at: datetime,
 ) -> Result:
     url = document.canonical_url
-    moved = bool(saved_as) and url not in saved_as
-    stored = documents.get(saved_as[0] if moved else url)
-    # The saved text belongs to this original only if this address wrote it last.
-    own = stored is not None and stored.target_id == page.target_id and bool(saved_as)
+    stored = documents.get(url)
+    moved = False
+    if stored is None and saved_as and url not in saved_as:
+        # The text would get a new URL. It is compared with the text at the old one.
+        url, stored, moved = saved_as[0], documents.get(saved_as[0]), True
     if stored is not None and not stored.from_page:
         return Result(url, Outcome.STRUCTURED, visited_at)
-    if stored is not None and saved_as and not moved:
+    own = stored is not None and stored.target_id == page.target_id
+    if stored is not None and not moved:
         # The writer adds a version under the same condition.
         if stored.content_hash == document.content_hash:
             return Result(url, Outcome.SAME, visited_at)
+        # The saved text belongs to this address only if it was the last one to write it.
         if not own:
             return Result(url, Outcome.OTHER_ADDRESS, visited_at)
+    old = stored.version if stored is not None and own else None
+    # The crawl may have found no text in the newest original, or saved it under another URL.
+    same_original = url in saved_as
+    if moved:
+        reason = f"would be saved as {document.canonical_url}"
+    elif old is None:
+        reason = "has no saved text"
+    else:
+        reason = "" if same_original else "the saved text is from an earlier original"
     new = DocumentVersion(
         fetched_at=visited_at, content_hash=document.content_hash, title=document.title,
         description=document.description, body=document.body, extractor_version=EXTRACTOR_VERSION,
         metadata_={"headings": document.headings, "code_blocks": document.code_blocks})
-    old = stored.version if stored is not None and own else None
-    if moved:
-        return Result(saved_as[0], Outcome.CHANGED, visited_at, f"would be saved as {url}", new, old)
-    return Result(url, Outcome.CHANGED, visited_at, "" if old else "had no text", new, old)
+    return Result(url, Outcome.CHANGED, visited_at, reason, new, old, same_original)
 
 
 class Summary:

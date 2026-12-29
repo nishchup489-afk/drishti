@@ -19,6 +19,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 - [`crawler/page_changes.py`](../../crawler/page_changes.py)
 - [`crawler/page_noise.py`](../../crawler/page_noise.py)
 - [`crawler/replay.py`](../../crawler/replay.py)
+- [`crawler/_worker_processes.py`](../../crawler/_worker_processes.py)
 - [`crawler/src/crawler/writer`](../../../crawler/src/crawler/writer)
 - [`crawler/src/crawler/worker/jobs/utility.py`](../../../crawler/src/crawler/worker/jobs/utility.py)
 
@@ -85,9 +86,11 @@ The identified decisions for this feature are indexed above. Record new decision
 - Print a command with a URL in it only if no shell can run a part of the URL.
 - Do not download anything during a replay (ADR-0063).
 - Send a replayed page through `parse_resource` and `process`, like a downloaded one. Do not copy their logic.
-- Decide if a replayed page would change with `content_hash`, like the writer, and not with the noise rules.
+- Decide if a replayed page would change with `content_hash`, like the writer, and not with the noise rules. Compare new cases with the real writer in `test_replay_and_writer.py`.
 - Count every page that a replay did not compare, with its reason.
 - Do not hold a transaction open while a replay parses.
+- Keep database work out of the processes that parse for a replay, and keep the output the same for any number of cores.
+- Start processes only through `worker_processes`, so that none is left behind.
 - Take the headers for a replay from the newest 200 visit with this body, not from the visit that stored it.
 - Keep removal and revival semantics covered by persistence tests.
 - Fix incremental correctness before recounting and resuming writers.

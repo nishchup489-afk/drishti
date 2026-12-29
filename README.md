@@ -306,7 +306,11 @@ Would change:
 This was a preview. Nothing was saved.
 ```
 
-With a URL, it shows the difference for that page. Pages that cannot be replayed are counted with the reason. [ADR-0063](docs/document-writer/ADR-0063-preview-what-todays-parser-would-change.md) has the details.
+With a URL, it shows the difference for that page. Pages that cannot be replayed are counted with the reason.
+
+Reading all pages takes a while, so half of the processor cores work on it. `--cores 1` uses the least of the computer, and a higher number is faster. Each core needs about 0.2 GB of memory. Ctrl+C stops the command at any time.
+
+[ADR-0063](docs/document-writer/ADR-0063-preview-what-todays-parser-would-change.md) has the details.
 
 ### Show a stored page
 

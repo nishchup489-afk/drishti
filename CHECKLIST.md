@@ -145,7 +145,7 @@ Done: 1.1, 1.2 and 1.4. In 1.5, the commands are done, and real pages and the `c
 
 [Project log](0-project-log/M1/1.3/replay-preview.md) · [ADR-0063](docs/document-writer/ADR-0063-preview-what-todays-parser-would-change.md)
 
-- [x] Part 1: `drishti replay [url]` runs Parse → Process on the newest saved originals with no network access, and shows what would change without saving it
+- [x] Part 1: `drishti replay [url]` runs Parse → Process on the newest saved originals with no network access, and shows what would change without saving it. `--cores` sets how many processor cores it uses
 - [ ] Part 2: `drishti replay --apply` saves the changed text as a new version
 - [x] Record `extractor_version` on every new version (done in 1.4)
 - [ ] Record `extractor_version` on every document
