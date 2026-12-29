@@ -36,6 +36,10 @@ _MAX_TITLE = 100
 _MAX_HEADING = 60
 _MAX_HEADINGS = 3
 
+# The Windows Command Prompt replaces %CD% or %DATE:~0,4% also inside quotes. Encoded
+# text such as %D9%85 does not match. %C3%A9cole%20 does, because A9cole can be a name.
+_WINDOWS_VARIABLE = re.compile(r"%(?:CD|[A-Z][^%]{2,})%", re.IGNORECASE)
+
 _older = aliased(DocumentVersion)
 _IS_PAIR = and_(_older.document_id == DocumentVersion.document_id, _older.version_no == DocumentVersion.version_no - 1)
 
@@ -191,12 +195,12 @@ def _command(url: str, old: int, new: int) -> Text:
 
     A page chooses its own canonical URL. One with $(...) in it could run a program.
     """
-    if re.fullmatch(r"[\w:/.~%=+@-]+", url):
-        text = f"  poetry run drishti diff {url} --from {old} --to {new}"
-    elif re.fullmatch(r"[\w:/.~%=+@&?#;,()*'\[\]|<>{}^-]+", url):
-        text = f'  poetry run drishti diff "{url}" --from {old} --to {new}'
-    else:
-        text = f"  {safe_text(url)} from version {old} to {new} (this URL has characters that a shell may run)"
+    text = f"  {safe_text(url)} from version {old} to {new} (this URL has characters that a shell may run)"
+    if not _WINDOWS_VARIABLE.search(url):
+        if re.fullmatch(r"[\w:/.~%=+@-]+", url):
+            text = f"  poetry run drishti diff {url} --from {old} --to {new}"
+        elif re.fullmatch(r"[\w:/.~%=+@&?#;,()*'\[\]|<>{}^-]+", url):
+            text = f'  poetry run drishti diff "{url}" --from {old} --to {new}'
     return Text(text, style="cyan", no_wrap=True, overflow="ignore")
 
 

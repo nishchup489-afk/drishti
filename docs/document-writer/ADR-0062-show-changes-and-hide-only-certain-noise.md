@@ -106,7 +106,7 @@ It stops after 20 changes, or after the number in `--limit`. If it finds fewer, 
 
 Versions are read in batches through the index on `fetched_at`, first without their texts. The texts are loaded for ten pairs at a time. No transaction is open during a comparison.
 
-A page chooses its own canonical URL, and the printed command is meant to be copied. If a URL has characters that a shell may run, such as `$(...)`, no command is printed, only the URL and the version numbers.
+A page chooses its own canonical URL, and the printed command is meant to be copied. If a URL has characters that a shell may run or replace, such as `$(...)`, or `%CD%` in the Windows Command Prompt, no command is printed, only the URL and the version numbers.
 
 ## Options considered
 
