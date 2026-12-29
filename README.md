@@ -254,7 +254,7 @@ The list shows the number, date and title of each version. It also says whether 
 ```text
 > poetry run drishti changes
 28 Dec 2026, 08:30 UTC  Prices
-  drishti diff https://example.com/prices --from 2 --to 3
+  poetry run drishti diff https://example.com/prices --from 2 --to 3
   1 change  +1 -1 lines  2 small changes hidden
   Under: Plans
 
@@ -263,7 +263,7 @@ Compared 2 pairs of neighbouring versions.
 All saved versions were checked.
 ```
 
-Run the second line, with `poetry run` in front, to see a change. The list stops after 20 changes. `--limit 100` lists more and looks further back. If older versions were not checked, the last line says so. `--all` also lists pages with only small changes, so you can check what was hidden. Texts from before Drishti kept versions are skipped and counted.
+Run the second line in the repository folder to see a change. The list stops after 20 changes. `--limit 100` lists more and looks further back. If older versions were not checked, the last line says so. `--all` also lists pages with only small changes, so you can check what was hidden. Texts from before Drishti kept versions are skipped and counted.
 
 ### Show what changed on a page
 

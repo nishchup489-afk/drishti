@@ -192,9 +192,9 @@ def _command(url: str, old: int, new: int) -> Text:
     A page chooses its own canonical URL. One with $(...) in it could run a program.
     """
     if re.fullmatch(r"[\w:/.~%=+@-]+", url):
-        text = f"  drishti diff {url} --from {old} --to {new}"
+        text = f"  poetry run drishti diff {url} --from {old} --to {new}"
     elif re.fullmatch(r"[\w:/.~%=+@&?#;,()*'\[\]|<>{}^-]+", url):
-        text = f'  drishti diff "{url}" --from {old} --to {new}'
+        text = f'  poetry run drishti diff "{url}" --from {old} --to {new}'
     else:
         text = f"  {safe_text(url)} from version {old} to {new} (this URL has characters that a shell may run)"
     return Text(text, style="cyan", no_wrap=True, overflow="ignore")

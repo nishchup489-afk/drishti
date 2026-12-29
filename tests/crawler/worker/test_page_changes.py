@@ -92,7 +92,7 @@ def commands(entries):
 
 
 def command(site, old, new):
-    return f"drishti diff {site.url} --from {old} --to {new}"
+    return f"poetry run drishti diff {site.url} --from {old} --to {new}"
 
 
 async def test_entry_has_everything_that_is_needed(pages, listed):
@@ -116,8 +116,8 @@ async def test_newest_change_comes_first_and_a_first_version_is_no_change(pages,
     await crawl(pages, page("One."))
     entries, bottom = await listed()
     second = "https://example.com/docs/second"
-    assert commands(entries) == [f"drishti diff {second} --from 2 --to 3", f"drishti diff {first} --from 1 --to 2",
-                                 f"drishti diff {second} --from 1 --to 2"]
+    assert commands(entries) == [f"poetry run drishti diff {second} --from 2 --to 3", f"poetry run drishti diff {first} --from 1 --to 2",
+                                 f"poetry run drishti diff {second} --from 1 --to 2"]
     assert bottom == [BOTTOM.format("3 pairs"), ALL_CHECKED]
 
 
@@ -145,28 +145,30 @@ async def test_pair_without_a_changed_line_is_counted(pages, listed):
     assert entry.splitlines()[2:] == ["  No real changes"]
 
 
-async def test_both_commands_agree_about_every_pair(pages, listed):
-    await crawl(pages, dated(3), dated(4), dated(5, "Other words."), dated(5, "Other words.</p><p>10,000 views"),
-                dated(6, "Other words.</p><p>5,000 views"), dated(6, "Other  words.</p><p>5,000 views"), page("New."))
-    for options in ((), ("--all",)):
-        entries, _ = await listed(*options)
-        shown = dict(zip(commands(entries), entries))
-        assert len(shown) > 3
-        async with pages.factory() as session:
-            newest = max(await session.scalars(select(DocumentVersion.version_no)))
-        for new in range(2, newest + 1):
-            result = await asyncio.to_thread(typer.testing.CliRunner().invoke, monitor.app, [
-                "diff", pages.url, "--from", str(new - 1), "--to", str(new), *options])
-            entry = shown.get(command(pages, new - 1, new))
-            real = "No real changes." not in result.stdout
-            assert (entry is not None) == (real or bool(options))
-            if entry is None:
-                continue
-            removed, added = (len(re.findall(rf"^{sign} ", result.stdout, re.MULTILINE)) for sign in ("-", r"\+"))
-            if not options:
-                assert f"+{added} -{removed} lines" in entry
-            small = re.search(r"(\d+ small changes?) (?:hidden|shown)", result.stdout)
-            assert small is None or small[1] in entry
+@pytest.mark.parametrize("options", [(), ("--all",)])
+@pytest.mark.parametrize("old, new", [
+    (dated(3), dated(4)),
+    (dated(4), dated(5, "Other words.")),
+    (page("One.</p><p>10,000 views"), page("One.</p><p>5,000 views")),
+    (page("One.</p><p>12 comments"), page("One.</p><p>11 comments")),
+    (page("One.</p><p>12 comments"), page("One.</p><p>13 comments")),
+    (page("Two words.</p><p>Three more words."), page("Two words. Three more words.")),
+    (page("One.</p><p>Two."), page("One.")),
+])
+async def test_both_commands_agree(pages, listed, old, new, options):
+    await crawl(pages, old, new)
+    result = await asyncio.to_thread(typer.testing.CliRunner().invoke, monitor.app, ["diff", pages.url, *options])
+    assert result.exit_code == 0
+    entries, _ = await listed(*options)
+    real = "No real changes." not in result.stdout
+    assert commands(entries) == ([command(pages, 1, 2)] if real or options else [])
+    removed, added = (len(re.findall(rf"^{sign} ", result.stdout, re.MULTILINE)) for sign in ("-", r"\+"))
+    if real:
+        # A small change has lines of its own, which the list does not count.
+        small_lines = result.stdout.count("(small change: ")
+        assert f"+{added - small_lines} -{removed - small_lines} lines" in entries[0]
+    small = re.search(r"\d+ small changes? (?:hidden|shown)", result.stdout)
+    assert not entries or (small[0] in entries[0] if small else "small" not in entries[0])
 
 
 async def test_change_of_the_parser_is_marked(pages, listed):
@@ -312,7 +314,8 @@ async def test_database_error(run, monkeypatch):
     assert result.exit_code == 1 and result.stdout == "" and result.stderr.startswith("Error: Database read failed")
 
 
-async def test_nothing_is_written(pages, listed):
+@pytest.mark.parametrize("options", [(), ("--all",)])
+async def test_nothing_is_written(pages, listed, options):
     async def rows():
         """Every row of every table, with the transaction that wrote it."""
         async with pages.factory() as session:
@@ -324,8 +327,7 @@ async def test_nothing_is_written(pages, listed):
     await crawl(pages, dated(3), dated(4), dated(5, "Other words."))
     before = await rows()
     assert before["document_version"] and before["crawl_attempt"]
-    for options in ((), ("--all",)):
-        assert (await listed(*options))[0]
+    assert (await listed(*options))[0]
     assert await rows() == before
 
 
@@ -346,9 +348,9 @@ async def test_hostile_and_long_text(pages, run):
 
 
 @pytest.mark.parametrize("path, shown", [
-    ("a?b=1&c=2", 'drishti diff "https://example.com/a?b=1&c=2" --from 1 --to 2'),
-    ("a;b|(c)", 'drishti diff "https://example.com/a;b|(c)" --from 1 --to 2'),
-    ("%20a,b", 'drishti diff "https://example.com/%20a,b" --from 1 --to 2'),
+    ("a?b=1&c=2", 'poetry run drishti diff "https://example.com/a?b=1&c=2" --from 1 --to 2'),
+    ("a;b|(c)", 'poetry run drishti diff "https://example.com/a;b|(c)" --from 1 --to 2'),
+    ("%20a,b", 'poetry run drishti diff "https://example.com/%20a,b" --from 1 --to 2'),
     *((path, f"https://example.com/{path} from version 1 to 2 (this URL has characters that a shell may run)")
       for path in ("$(calc)", "`calc`", 'a"&calc"', "a!b", "a\N{RIGHT DOUBLE QUOTATION MARK};calc")),
 ])

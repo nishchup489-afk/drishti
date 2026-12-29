@@ -92,7 +92,7 @@ If the two versions have different extractor versions, or one is unknown, the ou
 
 ### The list of changed pages
 
-`drishti diff` needs a URL, so `drishti changes` shows which pages are worth a look. It compares each version with the one before it, newest first, and prints the `drishti diff` command for each change.
+`drishti diff` needs a URL, so `drishti changes` shows which pages are worth a look. It compares each version with the one before it, newest first, and prints the `poetry run drishti diff` command for each change.
 
 | Pair of versions | Result |
 | --- | --- |
