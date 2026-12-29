@@ -215,7 +215,7 @@ Done: 1.1, 1.2, 1.3 and 1.4. In 1.5, the commands are done, and real pages and t
 
 ### Release 0.2.0
 
-[Project log](0-project-log/M1/release-0.2.0.md). It contains 1.1 to 1.4 and the first half of 1.5. Phase 1 is not finished with it.
+[Test results](docs/worker-runtime/EXP-0013-page-history-on-real-sites-and-crawl-speed.md). The release contains 1.1 to 1.4 and the first half of 1.5. Phase 1 is not finished with it.
 
 - [x] Fresh install, and an upgrade of a 0.1.0 database with 20,000 pages
 - [x] Real crawl of six sites, killed in the middle and continued, then crawled again

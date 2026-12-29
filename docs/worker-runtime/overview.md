@@ -31,6 +31,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | [INC-0039](INC-0039-windows-crawler-log-rotation.md) | incident | Windows crawler processes collided during log rotation | resolved |
 | [INC-0040](INC-0040-malformed-sitemap-traceback-rendering.md) | incident | Crawler console failed to render a malformed sitemap traceback | resolved |
 | [EXP-0011](EXP-0011-database-outage-and-concurrent-writers.md) | experiment | Worker recovery from a real database restart, and crawler and indexer writers racing | done |
+| [EXP-0013](EXP-0013-page-history-on-real-sites-and-crawl-speed.md) | experiment | Page history on real sites, and what it costs in crawl speed | done |
 
 ## Decisions to record
 
