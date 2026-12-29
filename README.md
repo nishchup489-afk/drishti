@@ -225,6 +225,7 @@ Commands:
 | `indexer.worker.runner --forever` | Run an indexing worker |
 | `poetry run drishti monitor` | Watch the crawl from a read-only terminal dashboard |
 | `poetry run drishti versions <url>` | List the [saved versions](#list-the-versions-of-a-page) of a page's text |
+| `poetry run drishti changes` | List the [pages that changed](#list-the-pages-that-changed) recently |
 | `poetry run drishti diff <url>` | Show [what changed](#show-what-changed-on-a-page) between two versions |
 | `poetry run drishti replay` | Preview what [today's parser](#preview-a-parser-change) would change in saved pages |
 | `poetry run drishti raw show <url>` | Show the [original response](#show-a-stored-page) of a crawled page |
@@ -245,6 +246,24 @@ poetry run drishti versions https://example.com/docs
 ```
 
 The list shows the number, date and title of each version. It also says whether the server's original response is still `stored`. If so, pass the date to `drishti raw show --at` to read it. A version with the original `unknown` was saved before Drishti kept versions, and its date means that the page had this text by then. [ADR-0061](docs/document-writer/ADR-0061-keep-every-version-of-a-pages-text.md) has the details.
+
+### List the pages that changed
+
+`drishti changes` compares the saved versions of all pages and lists the newest changes first:
+
+```text
+> poetry run drishti changes
+28 Dec 2026, 08:30 UTC  Prices
+  poetry run drishti diff https://example.com/prices --from 2 --to 3
+  1 change  +1 -1 lines  2 small changes hidden
+  Under: Plans
+
+Compared 2 pairs of neighbouring versions.
+1 pair had only small changes: last updated date (1). Not listed. Add --all to see them.
+All saved versions were checked.
+```
+
+Run the second line in the repository folder to see a change. The list stops after 20 changes. `--limit 100` lists more and looks further back. If older versions were not checked, the last line says so. `--all` also lists pages with only small changes, so you can check what was hidden. Texts from before Drishti kept versions are skipped and counted.
 
 ### Show what changed on a page
 

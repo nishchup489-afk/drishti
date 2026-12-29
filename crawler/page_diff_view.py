@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 
 from rich.console import Console, ConsoleOptions, RenderResult
@@ -39,24 +39,13 @@ class DiffView:
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         comparison = compare_versions(self.old, self.new, show_all=self.show_all, same_original=self.same_original)
         real = [change for change in comparison.changes if not change.noise]
-        small = len(comparison.changes) - len(real)
 
-        yield Text(_safe(" ".join(self.new.title.split())), style="bold")
-        yield Text(_safe(self.canonical_url), style="cyan")
+        yield Text(safe_text(" ".join(self.new.title.split())), style="bold")
+        yield Text(safe_text(self.canonical_url), style="cyan")
         for name, version in (("From", self.old), ("To  ", self.new)):
-            moment = version.fetched_at.astimezone(timezone.utc)
-            yield Text(f"{name} {version_name(version)} {moment.day} {moment:%b %Y, %H:%M} UTC")
-        summary = Text()
-        if real:
-            summary.append(f"{len(real)} change{'s' if len(real) > 1 else ''}", style="bold")
-            summary.append(f"  +{sum(len(change.added) for change in real)}", style=_ADDED)
-            summary.append(f" -{sum(len(change.removed) for change in real)}", style=_REMOVED)
-            summary.append(" lines")
-        else:
-            summary.append("No changed lines" if self.new.version_no is None else "No real changes", style="bold cyan")
-        if small:
-            summary.append(f"  {small} small change{'s' if small > 1 else ''} {'shown' if self.show_all else 'hidden'}")
-        yield summary
+            yield Text(f"{name} {version_name(version)} {date_text(version.fetched_at)}")
+        yield summary_text(comparison.changes, show_all=self.show_all,
+                           nothing="No changed lines" if self.new.version_no is None else "No real changes")
         if comparison.note:
             yield Text("\n" + "\n".join(comparison.note), style="bold yellow")
 
@@ -67,7 +56,30 @@ class DiffView:
             yield Text("\n" + "\n".join(comparison.closing))
 
 
-def _safe(text: str) -> str:
+def date_text(moment: datetime) -> str:
+    """Write a time for reading, in UTC."""
+    moment = moment.astimezone(timezone.utc)
+    return f"{moment.day} {moment:%b %Y, %H:%M} UTC"
+
+
+def summary_text(changes: Sequence[Change], *, show_all: bool, nothing: str = "No real changes") -> Text:
+    """Count the changes and their lines, and the small changes apart from them."""
+    real = [change for change in changes if not change.noise]
+    summary = Text()
+    if real:
+        summary.append(f"{len(real)} change{'s' if len(real) > 1 else ''}", style="bold")
+        summary.append(f"  +{sum(len(change.added) for change in real)}", style=_ADDED)
+        summary.append(f" -{sum(len(change.removed) for change in real)}", style=_REMOVED)
+        summary.append(" lines")
+    else:
+        summary.append(nothing, style="bold cyan")
+    if small := len(changes) - len(real):
+        summary.append(f"  {small} small change{'s' if small > 1 else ''} {'shown' if show_all else 'hidden'}")
+    return summary
+
+
+def safe_text(text: str) -> str:
+    """Make control and invisible characters of a page visible as codes."""
     return terminal_text(text.encode())
 
 
@@ -75,13 +87,13 @@ def _block(change: Change, console: Console, width: int) -> Iterator[Text]:
     dim = "dim " if change.noise else ""
     label = Text(change.kind, style=f"{dim}bold")
     if change.heading is not None:
-        label.append(f" · {_safe(change.heading)}")
+        label.append(f" · {safe_text(change.heading)}")
     if change.noise:
         label.append(f"  (small change: {', '.join(change.noise)})")
     yield label
 
-    removed = [Text(_safe(line), style=dim + _REMOVED) for line in change.removed]
-    added = [Text(_safe(line), style=dim + _ADDED) for line in change.added]
+    removed = [Text(safe_text(line), style=dim + _REMOVED) for line in change.removed]
+    added = [Text(safe_text(line), style=dim + _ADDED) for line in change.added]
     if not change.noise and _are_pairs([line.plain for line in removed], [line.plain for line in added]):
         for old, new in zip(removed, added): _highlight(old, new)
     for sign, lines in (("-", removed), ("+", added)):

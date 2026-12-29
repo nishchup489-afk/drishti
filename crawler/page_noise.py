@@ -92,7 +92,8 @@ def noise_names(old: tuple[tuple[str, str], ...], new: tuple[tuple[str, str], ..
 def _may_be_limit(old: str, new: str) -> bool:
     """Whether a changed count may be the limit of a plan, such as "10,000 views".
 
-    A counter of a page only grows, and it is hardly ever round twice.
+    A counter of a page mostly grows, and it is hardly ever round twice. It can go down,
+    because comments and likes can be deleted, but a limit that went down looks the same.
     """
     (was, was_round), (now, now_round) = _count(old), _count(new)
     return now < was or was_round and now_round
