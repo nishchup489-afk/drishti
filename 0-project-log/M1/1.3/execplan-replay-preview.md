@@ -15,6 +15,9 @@ After this change, `poetry run drishti replay <url>` reads the saved original of
 - [x] (2026-12-28) Speed on 400 generated pages.
 - [x] (2026-12-28) ADR-0063, overview, project log, README, checklist.
 - [x] (2026-12-28) Ruff, Pyright, full suites, review of the diff.
+- [x] (2026-12-28) Profile of realistic pages.
+- [x] (2026-12-28) `--cores`, with tests for equal output, a process that dies, and Ctrl+C.
+- [x] (2026-12-28) Speed and memory with 1, 2, 4, 10 and 20 cores.
 
 ## Surprises & Discoveries
 
@@ -24,6 +27,12 @@ After this change, `poetry run drishti replay <url>` reads the saved original of
   Evidence: the first test run failed on it. The bar is now switched off outside a terminal.
 - Observation: `content_hash` covers the title, description, headings and code blocks, not only the body.
   Evidence: `crawler/processing.py`. A change of only the title is reported.
+- Observation: real pages were much slower than the first generated ones.
+  Evidence: the owner's replay needs about 45 minutes. Generated pages with long navigation and colored code give 4 to 6 pages per second with one core.
+- Observation: the replay itself wastes nothing worth fixing. The parser takes nearly all the time.
+  Evidence: a profile of 20 pages. Beautiful Soup and the copy of its tree are at the top.
+- Observation: when the command was killed, its processes stayed.
+  Evidence: `test_processes_end_if_the_command_is_killed` hangs without the thread that watches the first process.
 
 ## Decision Log
 
@@ -39,13 +48,19 @@ After this change, `poetry run drishti replay <url>` reads the saved original of
 - Decision: look the pages up again after parsing, and repeat those that changed.
   Rationale: otherwise a page crawled at that moment would be compared with the text of another original.
   Date/Author: 2026-12-28.
-- Decision: one process, no settings.
-  Rationale: about 53 pages per second is enough for a preview.
+- Decision: one process, no settings. Replaced by the next one.
+  Rationale: 53 pages per second on small pages seemed enough for a preview.
+  Date/Author: 2026-12-28.
+- Decision: `--cores`, by default half of the available cores and at most 16.
+  Rationale: the owner asked for it, because real pages are slow. Half keeps the computer usable, and each process needs about 0.2 GB of memory.
+  Date/Author: 2026-12-28.
+- Decision: a process that dies stops the replay with an error.
+  Rationale: incomplete counts could look like a good result. Finding the page that caused it needs more code, and it has not happened yet.
   Date/Author: 2026-12-28.
 
 ## Outcomes & Retrospective
 
-Pages crawled by the real job give no difference when replayed, including redirects, canonical URLs, other charsets, compressed answers and `X-Robots-Tag`. A changed parser gives a difference. Pages from real sites were not tested.
+Pages crawled by the real job give no difference when replayed, including redirects, canonical URLs, other charsets, compressed answers and `X-Robots-Tag`. A changed parser gives a difference. Pages from real sites were not tested here. With 10 cores, the replay is about 9 times as fast as with one.
 
 ## Context and Orientation
 
@@ -53,13 +68,14 @@ A target is an address in the crawl queue (`crawl_target`). Each visit is a `cra
 
 ## Plan of Work
 
-`crawler/replay.py` loads targets in batches, reads their originals with `read_visit`, sends them through `parse_resource` and `process`, and compares the hash with the document's. `crawler/monitor.py` gets the command. `crawler/page_diff.py` and `crawler/page_diff_view.py` learn to name a side that has no version number. `read_raw_record` raises `RawRecordMissing` if the file does not exist, so missing and damaged originals can be told apart.
+`crawler/replay.py` loads targets in batches, reads their originals with `read_visit`, sends them through `parse_resource` and `process`, and compares the hash with the document's. `crawler/monitor.py` gets the command. `crawler/page_diff.py` and `crawler/page_diff_view.py` learn to name a side that has no version number. `read_raw_record` raises `RawRecordMissing` if the file does not exist, so missing and damaged originals can be told apart. `crawler/_worker_processes.py` starts and ends the processes for `--cores`.
 
 ## Concrete Steps
 
-    poetry run pytest tests/crawler/worker/test_replay.py -q
+    poetry run pytest tests/crawler/worker/test_replay.py tests/crawler/worker/test_replay_cores.py -q
     poetry run drishti replay https://example.com/docs
     poetry run drishti replay
+    poetry run drishti replay --cores 1
 
 ## Validation and Acceptance
 
@@ -81,4 +97,4 @@ The command can run at any time and as often as wanted. Two runs give the same o
 
 ## Interfaces and Dependencies
 
-`replay_one(open_session, directory, normalized_url)` returns one `Result`. `replay_all(open_session, directory)` yields the results of one page at a time. `count_pages(session)` and `Summary` make the summary. No new dependency.
+`replay_one(open_session, directory, normalized_url)` returns one `Result`. `replay_all(open_session, directory, cores=...)` yields the results of one page at a time. `count_pages(session)` and `Summary` make the summary. No new dependency.
