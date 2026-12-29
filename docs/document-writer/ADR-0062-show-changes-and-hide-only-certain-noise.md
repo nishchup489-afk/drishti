@@ -17,6 +17,7 @@ superseded_by: null
 related:
 - ADR-0021
 - ADR-0061
+- EXP-0014
 ---
 
 # ADR-0062: Show changes between versions line by line and hide only what is certainly noise
@@ -66,11 +67,16 @@ A line that keeps its text but becomes or stops being a heading or code is shown
 | publication date | The same after "published" or "posted", but not a year alone |
 | copyright year | The year or years after "©" or "Copyright", or at the end of a line that begins with "©" |
 | view or comment count | The number of views, visits, likes, comments, replies, reactions or claps, if it did not go down and is not round in both versions |
+| relative time | A time such as "10 days ago" or "Ended 2 months ago", also in a table, if it grew by the time between the two visits |
 | spacing | Spaces, line breaks and empty lines outside code |
 
-These rules apply only if the phrase is the whole line, or a whole part between dots as in `By Ana · Updated 3 May 2026 · 120 views`. After a date, "by" and a name, or a new sentence, may follow, and they must be the same in both versions.
+Apart from spacing, these rules apply only if the phrase is the whole line, or a whole part between dots as in `By Ana · Updated 3 May 2026 · 120 views`. After a date, "by" and a name, or a new sentence, may follow, and they must be the same in both versions.
 
 A number is round if it ends in two or more zeros or uses "k" or "m". A page counter mostly grows and is hardly ever round twice, but a plan limit is. A counter can go down, because comments and likes can be deleted. That is shown, because a limit that went down looks the same. So `1,210 views` becoming `1,255 views` is hidden, and `10,000 views` becoming `25,000 views` or `5,000 views` is shown.
+
+A relative time may also stand in a table cell or after a semicolon. If it did not grow by the time that passed, as in `9 days ago` becoming `2 days ago`, something new happened, and it is shown. The check allows for sites that round up or down, so it is exact for days and rough for years. With other words in front, as in `files from up to 1 day ago`, it may be a limit and is shown.
+
+A list of articles has many equal lines such as `8 comments`. If the articles were replaced, the counter of one would be compared with the counter of another. So a line that occurs more than once is hidden only if every line above it, up to one that occurs once, is the same line of the page.
 
 A rule cuts its part out of both lines. If the rest is equal, the change is hidden. If not, both lines are shown in full.
 
@@ -78,7 +84,7 @@ These are always shown:
 
 - Any difference in a line that is, or may be, code.
 - A date or a count in the title, in a heading, or in a line that may be a heading. A changelog names its entries like that. The title is included because a page without one gets its first heading as title.
-- A date or a count in a table. There it can be the content, such as a limit of 1,000 views.
+- A date or a count in a table. There it can be the content, such as a limit of 1,000 views. Only a relative time is hidden there.
 - A line that was only added or only removed, unless it is empty.
 - A year first and then dots, as in `2026.05.03`, because some programs number their versions like that.
 
@@ -119,6 +125,9 @@ A page chooses its own canonical URL, and the printed command is meant to be cop
 | Another diff library | May be faster | A new dependency; `difflib` is fast enough with the limit | rejected |
 | `difflib`'s own `autojunk` | Built in | Works only from 200 lines, and ignores frequent lines in every long page, also when there is time | rejected |
 | A `change` table first, then a list of it | Fast for any number of versions | Records the result of rules that nobody has tried on real pages | later |
+| Hide a relative time without a check of the visits | Simple | Hides a new event | rejected |
+| Never hide a line that occurs more than once | Simple | Shows the counters of a list in which nothing else changed | rejected |
+| Rules for stars, forks and reputation | Hides more noise | Each form was found on one site only | rejected |
 | Hide every changed count | Hides more noise | Hides a plan limit that changes | rejected |
 | Settings for the rules | Each user can choose | Nobody needs them yet, and results would differ between computers | rejected |
 
@@ -174,7 +183,7 @@ Other programs were using the computer. Another run was up to twice as fast.
 | No change is real | 1,000 pairs | 5.4 s |
 | No change is real, `--limit 100` | 5,000 pairs | 19 s |
 
-- Not tested: pages from real sites. The owner tries the command on those before the `change` table is built.
+- On 86 pairs of real pages, all 27 hidden changes were noise. Before the rule about repeated lines, 8 of 9 compared two different articles ([EXP-0014](EXP-0014-noise-rules-on-real-pages.md)).
 - Tests: `tests/crawler/page_diff/`, `tests/crawler/worker/test_page_diff_command.py`, `tests/crawler/worker/test_page_changes.py`. Each rule and each protection was broken once to see a test fail. Code has two protections. Breaking the first one alone changes nothing visible, because the second one still shows the line; breaking both fails ten tests.
 
 ## Revisit when
@@ -189,7 +198,9 @@ Other programs were using the computer. Another run was up to twice as fast.
 - Always print how many changes were hidden and why.
 - Keep all noise rules in `crawler/page_noise.py`. Do not add settings for them.
 - Add an example folder for each new rule, and one for a lookalike that must be shown.
-- Do not apply noise rules to code, tables, titles, headings, or a line that may be one of them.
+- Do not apply noise rules to code, tables, titles, headings, or a line that may be one of them. Only a relative time may be hidden in a table.
+- Hide a relative time only if it grew by the time between the visits.
+- Hide a line that occurs more than once only if the lines above it show that it is the same one.
 - Hide a count only if it did not go down and is not round in both versions.
 - Keep the limit on pairs of equal lines, or measure a page with thousands of equal lines.
 - Compare versions for a list with `compare_versions`, and do not copy its logic.

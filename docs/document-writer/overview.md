@@ -41,6 +41,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | [ADR-0062](ADR-0062-show-changes-and-hide-only-certain-noise.md) | decision | Show changes between versions line by line and hide only what is certainly noise | accepted |
 | [ADR-0063](ADR-0063-preview-what-todays-parser-would-change.md) | decision | Preview what today's parser would change by reading saved originals again | accepted |
 | [ADR-0064](ADR-0064-save-replayed-text-only-for-parser-changes.md) | decision | Save the result of a replay only if a newer parser is the only reason for it | accepted |
+| [EXP-0014](EXP-0014-noise-rules-on-real-pages.md) | experiment | Whether the noise rules hide only noise on real pages | done |
 | [INC-0037](INC-0037-thin-pages-and-competing-sources-replaced-content.md) | incident | Thin pages and competing sources replaced richer content and ownership | resolved |
 
 ## Decisions to record
@@ -79,7 +80,9 @@ The identified decisions for this feature are indexed above. Record new decision
 - Always print how many changes were hidden and why.
 - Keep all noise rules in `crawler/page_noise.py`. Do not add settings for them.
 - Add an example folder for each new noise rule, and one for a lookalike that must be shown.
-- Do not apply noise rules to code, tables, titles, headings, or a line that may be one of them.
+- Do not apply noise rules to code, tables, titles, headings, or a line that may be one of them. Only a relative time may be hidden in a table.
+- Hide a relative time only if it grew by the time between the visits (EXP-0014).
+- Hide a line that occurs more than once only if the lines above it show that it is the same one (EXP-0014).
 - Hide a count only if it did not go down and is not round in both versions.
 - Keep the limit on pairs of equal lines in a comparison, or measure a page with thousands of equal lines.
 - Compare versions for a list with `compare_versions`, and do not copy its logic (ADR-0062).

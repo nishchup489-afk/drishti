@@ -105,7 +105,7 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 
 The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 
-Done: 1.1, 1.2, 1.3 and 1.4. In 1.5, the commands are done, and real pages and the `change` table are open. Order of the rest: 1.5, 1.6, 1.7, 1.8, then the exit criteria.
+Done: 1.1, 1.2, 1.3 and 1.4. In 1.5, only the `change` table is open. Order of the rest: 1.5, 1.6, 1.7, 1.8, then the exit criteria.
 
 ### 1.1 Conditional GET
 
@@ -174,9 +174,9 @@ Done: 1.1, 1.2, 1.3 and 1.4. In 1.5, the commands are done, and real pages and t
 
 - [x] Text diff between any two versions, line by line
 - [x] Show for each change if it is a heading, text, a table or code, and the heading above it
-- [x] Noise filters: "last updated" and publication dates, copyright years, view and comment counts, spacing. The parser already removes forms (with CSRF tokens), footers, and cookie banners and ads with common class names
+- [x] Noise filters: "last updated" and publication dates, copyright years, view and comment counts, relative times such as "3 days ago", spacing. The parser already removes forms (with CSRF tokens), footers, and cookie banners and ads with common class names
 - [x] CLI: `drishti changes` lists the pages that changed recently, with the same filters
-- [ ] Try the noise filters on real pages, before the table below is built
+- [x] Try the noise filters on real pages: 86 pairs of older copies, and 2 changes to the rules ([EXP-0014](docs/document-writer/EXP-0014-noise-rules-on-real-pages.md))
 - [ ] New table `change`: `id`, `document_id`, `from_version`, `to_version`, `detected_at`, `diff` (stored or computed), `size` (added/removed), `region`
 - [ ] Ignore whitespace-only and noise-only changes (don't create a `change` row)
 - [x] CLI: `drishti diff <url> --from <v> --to <v>`
