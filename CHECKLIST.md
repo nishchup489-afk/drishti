@@ -150,6 +150,8 @@ Done: 1.1, 1.2, 1.3 and 1.4. In 1.5, the commands are done, and real pages and t
 - [x] Record `extractor_version` on every new version (done in 1.4)
 - [x] `extractor_version` on every document: not needed. A document's text equals its newest version, which has it
 - [x] Test: replaying the same originals twice gives identical output
+- [x] First parser fix that uses it: the header cells of a table stay in one line, `EXTRACTOR_VERSION` 2 ([log](0-project-log/M1/1.3/table-headers.md))
+- [ ] Keep a table row in one line if a cell holds a paragraph, a list or a line break
 - **Done when:** changing the extractor and re-running it over stored WARCs needs zero new fetches.
 
 ### 1.4 Page versions

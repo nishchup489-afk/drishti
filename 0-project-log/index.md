@@ -29,6 +29,7 @@ to refresh this index as Markdown pages change.
 - [Execution plan: save what today's parser reads](M1/1.3/execplan-replay-save.md)
 - [History 1.3 — Read saved pages again with today's parser](M1/1.3/replay-preview.md)
 - [History 1.3 — Save what today's parser reads](M1/1.3/replay-save.md)
+- [History 1.3 — Keep table headers in one line](M1/1.3/table-headers.md)
 - [Execution plan: list every version of a page's text](M1/1.4/execplan-page-versions.md)
 - [History 1.4 — Page versions](M1/1.4/page-versions.md)
 - [History 1.5 — Show what changed on a page](M1/1.5/show-page-changes.md)
