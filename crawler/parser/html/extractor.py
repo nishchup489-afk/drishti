@@ -22,6 +22,12 @@ _BLOCK_TAGS = frozenset({
     "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "ol", "p",
     "section", "table", "tbody", "tfoot", "thead", "tr", "ul",
 })
+# A cell can hold a few of these and still be read as a part of one line.
+_CELL_BLOCKS = frozenset({"br", "div", "li", "ol", "p", "ul"})
+_LARGE_BLOCKS = (_BLOCK_TAGS | {"caption", "pre", "td", "th"}) - _CELL_BLOCKS
+_MAX_CELL_PARTS = 5
+# Characters of text, and one for each tag and text, so that a search in a cell always ends soon.
+_MAX_CELL_SIZE = 500
 _NOISE_MARKERS = frozenset({
     "ad-banner", "advert", "advertisement", "breadcrumb", "breadcrumbs",
     "cookie-banner", "cookie-consent", "cookie-notice", "nav", "navbar",
@@ -36,6 +42,7 @@ _HIDDEN_STYLE = re.compile(
     re.IGNORECASE,
 )
 _WHITESPACE = re.compile(r"\s+")
+_NOT_TEXT = (Comment, Declaration, Doctype)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,13 +69,52 @@ def _is_noise(tag: Tag) -> bool:
     return any(marker in _NOISE_MARKERS for marker in markers)
 
 
+def _is_data_row(row: Tag) -> bool:
+    """Whether the row has several cells, and all of them are short.
+
+    Old sites use tables for the layout of the whole page. Such a cell holds headings,
+    other tables or a lot of text, and one line for all of it could not be read.
+    """
+    cells = 0
+    for child in row.children:
+        if isinstance(child, Tag):
+            if child.name not in {"td", "th"} or not _is_short(child):
+                return False
+            cells += 1
+        elif isinstance(child, NavigableString) and not isinstance(child, _NOT_TEXT) and child.strip():
+            return False
+    return cells > 1
+
+
+def _is_short(cell: Tag) -> bool:
+    size = parts = 0
+    new_part = True
+    for node in cell.descendants:
+        size += 1
+        if isinstance(node, Tag):
+            if node.name in _LARGE_BLOCKS:
+                return False
+            new_part = new_part or node.name in _CELL_BLOCKS
+        elif isinstance(node, NavigableString) and not isinstance(node, _NOT_TEXT) and (text := node.strip()):
+            size += len(text)
+            parts += new_part
+            new_part = False
+        if size > _MAX_CELL_SIZE or parts > _MAX_CELL_PARTS:
+            return False
+    return True
+
+
 class _TextCollector:
     def __init__(self) -> None:
+        self.in_data_row = False
         self.lines: list[str] = []
         self.fragments: list[str] = []
         self.code_blocks: list[str] = []
 
     def _line_break(self) -> None:
+        if self.in_data_row:
+            self.fragments.append(" ")
+            return
         text = "".join(self.fragments)
         self.fragments.clear()
         text = _WHITESPACE.sub(" ", text).strip()
@@ -76,7 +122,7 @@ class _TextCollector:
             self.lines.append(text)
 
     def walk(self, node: Tag | NavigableString) -> None:
-        if isinstance(node, (Comment, Declaration, Doctype)):
+        if isinstance(node, _NOT_TEXT):
             return
         if isinstance(node, NavigableString):
             self.fragments.append(_WHITESPACE.sub(" ", str(node)))
@@ -99,9 +145,16 @@ class _TextCollector:
             self._line_break()
         if node.name in {"td", "th"} and node.find_previous_sibling(["td", "th"]) is not None:
             self.fragments.append(" | ")
+        if self.in_data_row and node.name == "li" and node.get_text(strip=True):
+            self.fragments.append("\u2022 ")
 
+        # A data row holds no other row.
+        if node.name == "tr":
+            self.in_data_row = _is_data_row(node)
         for child in node.children:
             self.walk(child)
+        if node.name == "tr":
+            self.in_data_row = False
 
         if is_block:
             self._line_break()

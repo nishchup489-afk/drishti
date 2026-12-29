@@ -267,18 +267,18 @@ async def test_version_belongs_to_the_newest_visit_with_this_original(site, appl
     assert [version.crawl_attempt_id for version in versions] == [first.id, second.id]
 
 
-async def test_table_headers_that_version_1_split_over_lines(site, command, monkeypatch):
+async def test_table_rows_that_version_1_split_over_lines(site, command, monkeypatch):
     """The first real change of the parser, from the preview to the next crawl."""
-    html = page().replace(b"<p>", b"<table><tr><th>Name</th><th>Use</th></tr><tr><td>next()</td><td>one value</td></tr></table><p>")
+    html = page().replace(b"<p>", b"<table><tr><th>Name</th><th>Use</th></tr><tr><td><p>next()</p></td><td><p>one value</p></td></tr></table><p>")
     with monkeypatch.context() as patch:
         patch.setattr(page_parser, "extract_main_content", lambda soup: ExtractedContent(
-            f"Name\n| Use\nnext() | one value\n{TEXT}", (), ()))
+            f"Name\n| Use\nnext()\n|\none value\n{TEXT}", (), ()))
         await site.crawl(ok(html))
     await set_versions(site, extractor_version=1)
 
     before = await site.rows()
     preview = (await command("replay", site.url)).stdout
-    assert "\n- Name\n- | Use\n+ Name | Use\n" in preview and "--apply would not" not in preview
+    assert "\n- Name\n- | Use\n- next()\n- |\n- one value\n+ Name | Use\n+ next() | one value\n" in preview and "--apply would not" not in preview
     assert await site.rows() == before
     assert (await command("replay", "--apply", site.url)).stdout.endswith(f"\n{SAVED}\n")
     document, (first, second) = await stored(site)
