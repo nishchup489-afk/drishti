@@ -105,7 +105,7 @@ Drishti is a multipurpose crawler and indexer. Developer’s Eye is one integrat
 
 The core of 2.0: Drishti stops overwriting pages and starts remembering them.
 
-Done: 1.1, 1.2, 1.3 and 1.4. In 1.5, only the `change` table is open. Order of the rest: 1.5, 1.6, 1.7, 1.8, then the exit criteria.
+Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exit criteria.
 
 ### 1.1 Conditional GET
 
@@ -179,8 +179,9 @@ Done: 1.1, 1.2, 1.3 and 1.4. In 1.5, only the `change` table is open. Order of t
 - [x] CLI: `drishti changes` lists the pages that changed recently, with the same filters
 - [ ] Known fault: if a table row is split and the line before is only `|`, a changed count in it is hidden as noise
 - [x] Try the noise filters on real pages: 86 pairs of older copies, and 2 changes to the rules ([EXP-0014](docs/document-writer/EXP-0014-noise-rules-on-real-pages.md))
-- [ ] New table `change`: `id`, `document_id`, `from_version`, `to_version`, `detected_at`, `diff` (stored or computed), `size` (added/removed), `region`
-- [ ] Ignore whitespace-only and noise-only changes (don't create a `change` row)
+- [x] New table `change`: `document_id`, `from_version`, `to_version`, `detected_at`, `crawl_target_id`, `kind`, lines added and removed, noise rules. The diff is computed when needed. `region` is left out until something needs it ([ADR-0066](docs/document-writer/ADR-0066-one-row-for-each-change.md))
+- [x] The indexer fills the table while a crawl runs
+- [x] Changes that are only noise or spacing get a row of the kind `small`, which is hidden by default. Without a row, they would be compared again and again
 - [x] CLI: `drishti diff <url> --from <v> --to <v>`
 - [x] Tests: golden pairs of pages with expected diffs, including noise-only pairs
 - **Done when:** a real docs page edit shows up as a clean, readable diff, and a timestamp-only edit shows nothing.

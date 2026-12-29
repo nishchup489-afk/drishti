@@ -17,8 +17,10 @@ from sqlalchemy.orm import aliased
 
 from crawler.page_diff import compare_versions
 from crawler.page_diff_view import date_text, safe_text, summary_text
+from crawler.page_noise import NOISE_RULES_VERSION
 from db.models.document_version import DocumentVersion
 from db.models.documents import Document
+from db.models.version_change import VersionChange
 
 OpenSession = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
@@ -101,8 +103,10 @@ class PageChanges:
 
 
 async def find_changes(open_session: OpenSession, *, limit: int, show_all: bool) -> PageChanges:
-    """Compare neighbouring versions, newest first, until enough changes are found.
+    """Go through neighbouring versions, newest first, until enough changes are found.
 
+    The `change` table says which pairs have only small changes. A pair that is listed, or
+    that the indexer has not recorded yet, is compared here.
     Pairs without a real change count only with show_all. No session is open during a comparison.
     """
     found = PageChanges(show_all)
@@ -115,7 +119,8 @@ async def find_changes(open_session: OpenSession, *, limit: int, show_all: bool)
         # A first version has no older one and is not a change.
         for part in batched((row for row in rows if row.older_id is not None), _PAIRS):
             texts = await _read_texts(open_session, [
-                row.id for row in part if (show_all if row.replayed else _is_known(row))])
+                row.id for row in part
+                if (show_all if row.replayed else _is_known(row) and (show_all or row.kind != "small"))])
             for row in part:
                 if len(found.entries) == limit:
                     found.stopped = _stopped(_count(limit, "change"), row.fetched_at)
@@ -127,6 +132,9 @@ async def find_changes(open_session: OpenSession, *, limit: int, show_all: bool)
                     found.replayed += 1
                 elif not row.replayed and not _is_known(row):
                     found.skipped += 1
+                elif row.kind == "small" and not show_all:
+                    found.compared += 1
+                    _count_small(found, row.noise)
                 # A page can be deleted between the two reads.
                 elif row.id in texts:
                     _compare(found, *texts[row.id])
@@ -144,8 +152,12 @@ async def _read_rows(open_session: OpenSession, last: Row | None) -> Sequence[Ro
     query = (
         select(DocumentVersion.id, DocumentVersion.fetched_at, DocumentVersion.extractor_version, DocumentVersion.replayed,
                _older.id.label("older_id"),
-               func.coalesce(_older.extractor_version, _older.confirmed_extractor_version).label("older_extractor_version"))
+               func.coalesce(_older.extractor_version, _older.confirmed_extractor_version).label("older_extractor_version"),
+               VersionChange.kind, VersionChange.noise)
         .outerjoin(_older, _IS_PAIR)
+        .outerjoin(VersionChange, and_(VersionChange.document_id == DocumentVersion.document_id,
+                                       VersionChange.to_version == DocumentVersion.version_no,
+                                       VersionChange.rules_version == NOISE_RULES_VERSION))
         .order_by(DocumentVersion.fetched_at.desc(), DocumentVersion.id.desc()).limit(_ROWS))
     if last is not None:
         # The first condition alone can use the index. The second one also separates equal times.
@@ -168,6 +180,14 @@ async def _read_texts(
         return {new.id: (url, old, new) for url, old, new in rows}
 
 
+def _count_small(found: PageChanges, names: Sequence[str]) -> None:
+    if names:
+        found.small += 1
+        found.noise.update(names)
+    else:
+        found.equal += 1
+
+
 def _compare(found: PageChanges, url: str, old: DocumentVersion, new: DocumentVersion) -> None:
     comparison = compare_versions(old, new, show_all=found.show_all)
     real = [change for change in comparison.changes if not change.noise]
@@ -175,11 +195,8 @@ def _compare(found: PageChanges, url: str, old: DocumentVersion, new: DocumentVe
     names = list(dict.fromkeys(name for change in comparison.changes for name in change.noise))
     if new.replayed:
         found.replayed += 1
-    elif not comparison.changes:
-        found.equal += 1
     elif not real:
-        found.small += 1
-        found.noise.update(names)
+        _count_small(found, names)
     if not real and not found.show_all:
         return
 

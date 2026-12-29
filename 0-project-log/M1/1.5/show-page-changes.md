@@ -1,6 +1,6 @@
 # History 1.5 — Show what changed on a page
 
-December 29, 2026 · Status: both commands done and tried on real pages, the `change` table open.
+December 29, 2026 · Status: done.
 
 ## What was built
 
@@ -13,20 +13,26 @@ December 29, 2026 · Status: both commands done and tried on real pages, the `ch
 5. In a terminal, the output has colors, wrapped lines and marks on the words that differ. A file or a pipe gets plain text. [Terminal view](../../../crawler/page_diff_view.py)
 6. `drishti changes` lists the pages that changed recently, newest first, with the command that shows each change. Pages with only small changes are counted for each rule. [List](../../../crawler/page_changes.py)
 
-Nothing is stored, and the crawler works as before. There is no execution plan, because the change stays in one package and adds no table.
+7. The table `change` has one row for each pair of neighbouring versions: real, small, made by the parser, or unsure. The indexer fills it while a crawl runs. [ADR-0066](../../../docs/document-writer/ADR-0066-one-row-for-each-change.md) has the reasons, and there is an [execution plan](execplan-change-table.md). [Recorder](../../../crawler/change_recorder.py)
+
+The crawler works as before.
 
 ## What is open
 
-The `change` table, filled while crawling. The rules decide what it will record, so they were tried on real pages first.
+Nothing in 1.5. Adaptive recrawl (1.6) will use the rows of the kind `real`.
 
 ## Measured result
 
-A typical page takes 4 ms and a page of 216 KB takes 86 ms. The terminal view adds 2 ms and 11 ms. With 20,000 versions of 13 KB, `drishti changes` takes 2.3 seconds, and 5.4 seconds if no change is real.
+A typical page takes 4 ms and a page of 216 KB takes 86 ms. The terminal view adds 2 ms and 11 ms. With 20,000 versions of 13 KB, `drishti changes` takes 2.3 seconds, and 5.4 seconds if no change is real. That was before the `change` table. With it, 1,000 small changes take 0.02 seconds instead of 2.
+
+The indexer needs 3 ms for each new version, and 26 ms to find out that there is none among 100,000.
 
 On 86 pairs of older copies of real pages, 64 had changes. All 27 changes that are hidden now are noise. With the first rules, 8 of 9 were not certain. [EXP-0014](../../../docs/document-writer/EXP-0014-noise-rules-on-real-pages.md)
 
 ## Cases that needed care
 
+- **A recorder could have blocked a crawler.** A crawler locks its address and then the page. The recorder now skips what is locked and takes it in the next round.
+- **New rules make old rows wrong.** Each row has the version of the rules, and older ones are computed again without looking new.
 - **Counters of different articles were compared.** In a list, `8 comments` of an old article became `11 comments` of a new one. A line that occurs more than once is now hidden only if the lines above it are the same.
 - **"2 days ago" can be news.** It is hidden only if it grew by the time between the visits.
 - **Equal lines made `difflib` very slow.** A page of 3,000 equal lines took three minutes. With a limit on the pairs it looks at, it takes 0.02 seconds.

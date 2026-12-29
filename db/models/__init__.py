@@ -10,6 +10,7 @@ from .robot_cache import RobotsCache
 from .search_index import SearchIndex
 from .search_terms import SearchTerm, VocabularyChange
 from .source import Source
+from .version_change import VersionChange
 
 __all__ = [
     "CrawlAttempt",
@@ -24,5 +25,6 @@ __all__ = [
     "SearchIndex",
     "SearchTerm",
     "Source",
+    "VersionChange",
     "VocabularyChange",
 ]

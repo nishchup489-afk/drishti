@@ -33,6 +33,7 @@ to refresh this index as Markdown pages change.
 - [History 1.3 — Keep table rows in one line](M1/1.3/table-headers.md)
 - [Execution plan: list every version of a page's text](M1/1.4/execplan-page-versions.md)
 - [History 1.4 — Page versions](M1/1.4/page-versions.md)
+- [Execution plan: remember which changes of a page are real](M1/1.5/execplan-change-table.md)
 - [History 1.5 — Show what changed on a page](M1/1.5/show-page-changes.md)
 - [Standalone crawl monitor — first run](standalone-crawl-monitor.md)
 
@@ -50,6 +51,7 @@ to refresh this index as Markdown pages change.
 - [Show changes between versions line by line and hide only what is certainly noise](../docs/document-writer/ADR-0062-show-changes-and-hide-only-certain-noise.md)
 - [Preview what today's parser would change by reading saved originals again](../docs/document-writer/ADR-0063-preview-what-todays-parser-would-change.md)
 - [Save the result of a replay only if a newer parser is the only reason for it](../docs/document-writer/ADR-0064-save-replayed-text-only-for-parser-changes.md)
+- [Keep one row for each change of a page, written by the indexer](../docs/document-writer/ADR-0066-one-row-for-each-change.md)
 - [Whether the noise rules hide only noise on real pages](../docs/document-writer/EXP-0014-noise-rules-on-real-pages.md)
 - [Thin pages and competing sources replaced richer content and ownership](../docs/document-writer/INC-0037-thin-pages-and-competing-sources-replaced-content.md)
 - [Document persistence and availability](../docs/document-writer/overview.md)
