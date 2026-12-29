@@ -41,10 +41,13 @@ def linked(html, canonical):
 
 @pytest.fixture
 def replay_command(site, raw_command):
-    """Run `drishti replay` on the test database and the site's WARC folder."""
+    """Run `drishti replay` on the test database and the site's WARC folder.
+
+    It uses one core, because a changed parser is not known in other processes.
+    """
     async def run(*arguments, charset="utf-8"):
         runner = typer.testing.CliRunner(charset=charset)
-        return await asyncio.to_thread(runner.invoke, monitor.app, ["replay", *arguments])
+        return await asyncio.to_thread(runner.invoke, monitor.app, ["replay", "--cores", "1", *arguments])
 
     return run
 
@@ -555,7 +558,7 @@ async def test_view_in_a_terminal(site, raw_command, monkeypatch, parser_change)
                          "", "This page would change.", PREVIEW]
     assert "Pages read again: 1\n" in (await shown()).replace("\r", "")
     errors.flush()
-    assert b"Reading pages" in errors.buffer.getvalue()
+    assert b"Reading pages" in errors.buffer.getvalue() and b" of 1 pages" in errors.buffer.getvalue()
 
 
 async def test_replay_after_a_cleanup_moved_the_original(site, replay_command, replay_all, monkeypatch):
