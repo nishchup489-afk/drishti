@@ -437,6 +437,28 @@ def versions(url: Annotated[str, typer.Argument(help="Page URL.")]) -> None:
 
 
 @app.command()
+def changes(
+    limit: Annotated[int, typer.Option(min=1, max=1000, help="Most changes to list.")] = 20,
+    show_all: Annotated[bool, typer.Option("--all", help="Also list pages with only small changes.")] = False,
+) -> None:
+    """List the pages that changed, newest change first.
+
+    Compares each saved version of a page with the one before it, like `drishti diff`.
+    Pages with only small changes, such as a new "last updated" date, are only counted.
+    """
+    try:
+        found = asyncio.run(_load_changes(limit, show_all=show_all), loop_factory=_LOOP_FACTORY)
+    except QUERY_ERRORS as error:
+        raise _fail(database_error(error)) from None
+    if sys.stdout.isatty():
+        _show_missing_characters_as_codes()
+        # A command longer than the window must not be cut off.
+        Console().print(found, crop=False)
+    else:
+        _print_text("\n".join(line.plain for line in found.lines()))
+
+
+@app.command()
 def diff(
     url: Annotated[str, typer.Argument(help="Page URL.")],
     from_number: Annotated[int | None, typer.Option(
@@ -458,28 +480,6 @@ def diff(
     except QUERY_ERRORS as error:
         raise _fail(database_error(error)) from None
     _print_diff(canonical_url, old, new, show_all=show_all)
-
-
-@app.command()
-def changes(
-    limit: Annotated[int, typer.Option(min=1, max=1000, help="Most changes to list.")] = 20,
-    show_all: Annotated[bool, typer.Option("--all", help="Also list pages with only small changes.")] = False,
-) -> None:
-    """List the pages that changed, newest change first.
-
-    Compares each saved version of a page with the one before it, like `drishti diff`.
-    Pages with only small changes, such as a new "last updated" date, are only counted.
-    """
-    try:
-        found = asyncio.run(_load_changes(limit, show_all=show_all), loop_factory=_LOOP_FACTORY)
-    except QUERY_ERRORS as error:
-        raise _fail(database_error(error)) from None
-    if sys.stdout.isatty():
-        _show_missing_characters_as_codes()
-        # A command longer than the window must not be cut off.
-        Console().print(found, crop=False)
-    else:
-        _print_text("\n".join(line.plain for line in found.lines()))
 
 
 def _print_diff(canonical_url: str, old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> None:
