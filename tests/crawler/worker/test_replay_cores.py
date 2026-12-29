@@ -4,6 +4,7 @@ Needs TEST_DATABASE_URL: a migrated, dedicated database with "test" in its name.
 """
 import asyncio
 import os
+import re
 import subprocess
 import sys
 import time
@@ -23,6 +24,9 @@ from tests.raw_site import ok, page
 
 PROGRAM = Path(__file__).with_name("replay_process.py")
 ROOT = Path(__file__).parents[3]
+_LEFT_SEMAPHORES = (
+    r"(\S+resource_tracker\.py:\d+: UserWarning: resource_tracker: There appear to be \d+ leaked semaphore objects "
+    r"to clean up at shutdown: \{[^}\n]*\}\n  warnings\.warn\(\n)?")
 
 
 async def add_pages(site, answers):
@@ -64,7 +68,8 @@ def started(monkeypatch):
     return counts
 
 
-async def test_output_is_the_same_for_any_number_of_cores(site, replay_command, started, monkeypatch):
+@pytest.mark.parametrize("cores", [3, 4])
+async def test_output_is_the_same_for_any_number_of_cores(site, replay_command, started, monkeypatch, cores):
     # Several batches are read at once, and they finish in another order than they started.
     monkeypatch.setattr(replay_module, "_BATCH", 2)
     crawled = await add_pages(site, [
@@ -75,10 +80,10 @@ async def test_output_is_the_same_for_any_number_of_cores(site, replay_command, 
     async with site.factory() as session, session.begin():
         await session.execute(update(Document).where(Document.canonical_url.in_(changed)).values(content_hash="other"))
 
-    one, three, four = [await replay_command("--cores", cores) for cores in ("1", "3", "4")]
-    assert started == [3, 4]
-    assert one.exit_code == 0 and one.stderr == three.stderr == four.stderr == ""
-    assert one.stdout == three.stdout == four.stdout
+    one, several = await replay_command("--cores", "1"), await replay_command("--cores", str(cores))
+    assert started == [cores]
+    assert one.exit_code == several.exit_code == 0 and one.stderr == several.stderr == ""
+    assert one.stdout == several.stdout
     assert "Would change:\n" + "".join(f"  {url}\n" for url in changed) in one.stdout
     assert "Pages read again: 8\n        5  same text\n" in one.stdout and "        1  original damaged\n" in one.stdout
 
@@ -113,7 +118,9 @@ async def test_no_more_processes_than_pages(site, replay_command, started):
 async def test_impossible_number_of_cores(replay_command, cores):
     result = await replay_command("--cores", cores)
     assert result.exit_code == 2 and result.stdout == ""
-    assert f"{cores} is not possible. Use a number from 1 to 4" in " ".join(result.stderr.replace("│", " ").split())
+    # In CI the message has colors, and codes for them inside the number.
+    message = " ".join(re.sub(r"\x1b\[[\d;]*m", "", result.stderr).replace("│", " ").split())
+    assert f" {cores} is not possible. Use a number from 1 to 4" in message
 
 
 @pytest.mark.parametrize(("available", "expected"), [(None, 1), (1, 1), (2, 1), (5, 2), (20, 10), (64, 16)])
@@ -190,4 +197,7 @@ async def test_ctrl_c_ends_every_process_at_once(site, program, cores, wait_for,
 async def test_processes_end_if_the_command_is_killed(site, program):
     await add_pages(site, [ok()] * 4)
     result, workers, _ = await program(2, action="die:page:2", seconds=50)
-    assert (result.returncode, result.stderr, workers) == (9, "", 2)
+    assert (result.returncode, workers) == (9, 2)
+    # On Linux, Python itself cleans up after the killed process and says so.
+    allowed = "" if sys.platform == "win32" else _LEFT_SEMAPHORES
+    assert re.fullmatch(allowed, result.stderr), result.stderr
