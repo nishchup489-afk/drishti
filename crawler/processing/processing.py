@@ -31,7 +31,7 @@ from urllib.parse import urlsplit, unquote
 # Raise this by one when a change to parsing, normalization or the fingerprint gives
 # another text for the same page. New page versions store it, so a changed page can be
 # told apart from a changed crawler.
-EXTRACTOR_VERSION = 1
+EXTRACTOR_VERSION = 2
 
 _ROBOTS_SEPARATOR = re.compile(r"[,;\s]+")
 _NO_INDEX = frozenset({"noindex", "none"})

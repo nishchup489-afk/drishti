@@ -16,6 +16,7 @@ from sqlalchemy import func, select, text, update
 from config.indexer import IndexerConfig
 from crawler import monitor
 from crawler.parser import parser as page_parser
+from crawler.parser.html.extractor import ExtractedContent
 from crawler.processing import EXTRACTOR_VERSION
 from crawler.replay import Outcome, replay_all
 from db.models.document_version import DocumentVersion
@@ -23,7 +24,7 @@ from db.models.documents import Document
 from indexer.selector import select_index_candidates
 from indexer.service import index_candidate
 from tests.http_doubles import one_hop_response
-from tests.raw_site import NOT_MODIFIED, ok, page
+from tests.raw_site import NOT_MODIFIED, TEXT, ok, page
 from tests.replay_program import add_pages
 
 SAVED = "Saved as a new version. The older versions are kept."
@@ -264,6 +265,31 @@ async def test_version_belongs_to_the_newest_visit_with_this_original(site, appl
     await apply()
     _, versions = await stored(site)
     assert [version.crawl_attempt_id for version in versions] == [first.id, second.id]
+
+
+async def test_table_rows_that_version_1_split_over_lines(site, command, monkeypatch):
+    """The first real change of the parser, from the preview to the next crawl."""
+    html = page().replace(b"<p>", b"<table><tr><th>Name</th><th>Use</th></tr><tr><td><p>next()</p></td><td><p>one value</p></td></tr></table><p>")
+    with monkeypatch.context() as patch:
+        patch.setattr(page_parser, "extract_main_content", lambda soup: ExtractedContent(
+            f"Name\n| Use\nnext()\n|\none value\n{TEXT}", (), ()))
+        await site.crawl(ok(html))
+    await set_versions(site, extractor_version=1)
+
+    before = await site.rows()
+    preview = (await command("replay", site.url)).stdout
+    assert "\n- Name\n- | Use\n- next()\n- |\n- one value\n+ Name | Use\n+ next() | one value\n" in preview and "--apply would not" not in preview
+    assert await site.rows() == before
+    assert (await command("replay", "--apply", site.url)).stdout.endswith(f"\n{SAVED}\n")
+    document, (first, second) = await stored(site)
+    assert document.body == second.body == f"Name | Use\nnext() | one value\n{TEXT}"
+    assert (first.extractor_version, second.extractor_version, second.replayed) == (1, EXTRACTOR_VERSION, True)
+
+    changes = (await command("changes")).stdout
+    assert site.url not in changes and "1 pair came from a replay" in changes
+    await site.crawl(ok(html.replace(b"</body>", b"<!--new markup--></body>")))
+    after, versions = await stored(site)
+    assert len(versions) == 2 and after.updated_at == document.updated_at
 
 
 async def index(site):

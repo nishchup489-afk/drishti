@@ -150,6 +150,7 @@ Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exi
 - [x] Record `extractor_version` on every new version (done in 1.4)
 - [x] `extractor_version` on every document: not needed. A document's text equals its newest version, which has it
 - [x] Test: replaying the same originals twice gives identical output
+- [x] First parser fix that uses it: the rows of data tables stay in one line, `EXTRACTOR_VERSION` 2 ([log](0-project-log/M1/1.3/table-headers.md) · [ADR-0065](docs/parser/ADR-0065-join-only-the-rows-of-data-tables.md))
 - **Done when:** changing the extractor and re-running it over stored WARCs needs zero new fetches.
 
 ### 1.4 Page versions
@@ -176,6 +177,7 @@ Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exi
 - [x] Show for each change if it is a heading, text, a table or code, and the heading above it
 - [x] Noise filters: "last updated" and publication dates, copyright years, view and comment counts, relative times such as "3 days ago", spacing. The parser already removes forms (with CSRF tokens), footers, and cookie banners and ads with common class names
 - [x] CLI: `drishti changes` lists the pages that changed recently, with the same filters
+- [ ] Known fault: if a table row is split and the line before is only `|`, a changed count in it is hidden as noise
 - [x] Try the noise filters on real pages: 86 pairs of older copies, and 2 changes to the rules ([EXP-0014](docs/document-writer/EXP-0014-noise-rules-on-real-pages.md))
 - [x] New table `change`: `document_id`, `from_version`, `to_version`, `detected_at`, `crawl_target_id`, `kind`, lines added and removed, noise rules. The diff is computed when needed. `region` is left out until something needs it ([ADR-0066](docs/document-writer/ADR-0066-one-row-for-each-change.md))
 - [x] The indexer fills the table while a crawl runs
@@ -289,6 +291,13 @@ Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exi
 - [ ] Runs in CI; a drop beyond a threshold fails the build
 - [ ] Extraction contracts per source: expected fields, alert when null rates jump (drift)
 - [ ] Publish results in `docs/benchmarks/extraction.md`
+- [ ] Fix the known faults of the HTML parser, together if possible, because each new text needs a new `EXTRACTOR_VERSION`:
+  - [ ] `<br>` inside `<pre>` is lost, so lines of code are joined
+  - [ ] All text inside a `<form>` is lost, also if the whole page is one form
+  - [ ] Text in `<aside>` is lost, for example a note
+  - [ ] Without `<main>`, only the first `<article>` is read
+  - [ ] `figcaption`, `summary` and `details` are joined with the text after them
+  - [ ] Headings with code in them get a wrong space in the list of headings, and the `¶` of a permalink stays
 - **Done when:** extraction quality is a number that CI defends.
 
 ### 2.8 Change classification
