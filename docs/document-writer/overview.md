@@ -4,7 +4,7 @@ Area: crawler · Status: active
 
 ## Purpose
 
-Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. A record and, for a new file, its name are synced to disk before PostgreSQL points to it. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060). `document` holds the newest text of a page, and `document_version` holds every text it has had. `drishti versions` lists them (ADR-0061), and `drishti diff` shows what changed between two of them (ADR-0062).
+Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. A record and, for a new file, its name are synced to disk before PostgreSQL points to it. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060). `document` holds the newest text of a page, and `document_version` holds every text it has had. `drishti versions` lists them (ADR-0061), and `drishti diff` shows what changed between two of them (ADR-0062). `drishti replay` reads the newest originals again and shows what today's parser would change, without saving it (ADR-0063).
 
 Reviewed against `facd333` on 2026-11-02. “Active” means implementation exists, not that it is integrated into every caller or production-verified.
 
@@ -17,6 +17,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 - [`crawler/page_versions.py`](../../crawler/page_versions.py)
 - [`crawler/page_diff.py`](../../crawler/page_diff.py)
 - [`crawler/page_noise.py`](../../crawler/page_noise.py)
+- [`crawler/replay.py`](../../crawler/replay.py)
 - [`crawler/src/crawler/writer`](../../../crawler/src/crawler/writer)
 - [`crawler/src/crawler/worker/jobs/utility.py`](../../../crawler/src/crawler/worker/jobs/utility.py)
 
@@ -36,6 +37,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | [ADR-0060](ADR-0060-raw-responses-in-warc-files.md) | decision | Keep the original response of every parsed page in local WARC files | accepted |
 | [ADR-0061](ADR-0061-keep-every-version-of-a-pages-text.md) | decision | Keep the text of every version of a page in its own table | accepted |
 | [ADR-0062](ADR-0062-show-changes-and-hide-only-certain-noise.md) | decision | Show changes between versions line by line and hide only what is certainly noise | accepted |
+| [ADR-0063](ADR-0063-preview-what-todays-parser-would-change.md) | decision | Preview what today's parser would change by reading saved originals again | accepted |
 | [INC-0037](INC-0037-thin-pages-and-competing-sources-replaced-content.md) | incident | Thin pages and competing sources replaced richer content and ownership | resolved |
 
 ## Decisions to record
@@ -77,6 +79,12 @@ The identified decisions for this feature are indexed above. Record new decision
 - Do not apply noise rules to code, tables, titles, headings, or a line that may be one of them.
 - Hide a count only if it did not go down and is not round in both versions.
 - Keep the limit on pairs of equal lines in a comparison, or measure a page with thousands of equal lines.
+- Do not download anything during a replay (ADR-0063).
+- Send a replayed page through `parse_resource` and `process`, like a downloaded one. Do not copy their logic.
+- Decide if a replayed page would change with `content_hash`, like the writer, and not with the noise rules.
+- Count every page that a replay did not compare, with its reason.
+- Do not hold a transaction open while a replay parses.
+- Take the headers for a replay from the newest 200 visit with this body, not from the visit that stored it.
 - Keep removal and revival semantics covered by persistence tests.
 - Fix incremental correctness before recounting and resuming writers.
 - Do not reintroduce a permanent vocabulary worker without an ADR.
