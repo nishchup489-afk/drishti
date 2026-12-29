@@ -351,8 +351,12 @@ async def test_hostile_and_long_text(pages, run):
     ("a?b=1&c=2", 'poetry run drishti diff "https://example.com/a?b=1&c=2" --from 1 --to 2'),
     ("a;b|(c)", 'poetry run drishti diff "https://example.com/a;b|(c)" --from 1 --to 2'),
     ("%20a,b", 'poetry run drishti diff "https://example.com/%20a,b" --from 1 --to 2'),
+    *((path, f"poetry run drishti diff https://example.com/{path} --from 1 --to 2")
+      for path in ("%D9%85%D8%B1", "a%20b%20c", "%20long%20", "%AB%CD")),
     *((path, f"https://example.com/{path} from version 1 to 2 (this URL has characters that a shell may run)")
-      for path in ("$(calc)", "`calc`", 'a"&calc"', "a!b", "a\N{RIGHT DOUBLE QUOTATION MARK};calc")),
+      for path in ("$(calc)", "`calc`", 'a"&calc"', "a!b", "a\N{RIGHT DOUBLE QUOTATION MARK};calc",
+                   "%CD%20", "%20%CD%20", "%cd%20", "%DATE%20", "%date%20", "%CD:~0,1%20", "a?b=%DEBUG%20&c",
+                   "%C3%A9cole%20")),
 ])
 async def test_url_cannot_run_a_program_in_a_shell(pages, listed, path, shown):
     await crawl(pages, page("One."), page("Two."))
