@@ -1,6 +1,6 @@
 # History 1.3 — Read saved pages again with today's parser
 
-December 28, 2026 · Status: part 1 done, part 2 open.
+December 28, 2026 · Status: done.
 
 ## What was built
 
@@ -14,9 +14,7 @@ December 28, 2026 · Status: part 1 done, part 2 open.
 
 The [execution plan](execplan-replay-preview.md) has the steps and decisions.
 
-## What is open
-
-Part 2 adds `--apply`, which saves changed text as a new version, and an `extractor_version` column on `document`.
+Part 2, saving the result, is in [its own entry](replay-save.md).
 
 ## Measured result
 

@@ -84,7 +84,7 @@ These are always shown:
 
 ### A changed crawler
 
-If the two versions have different extractor versions, or one is unknown, the output says that the difference may come from Drishti and not from the page.
+If the two versions have different extractor versions, or one is unknown, the output says that the difference may come from Drishti and not from the page. A newer version also counts as read by the same parser if a replay confirmed the older text for that parser. If a replay made the newer version from the original of the one before it, the output says that only the parser changed (ADR-0064).
 
 ### Pages with many equal lines
 
@@ -99,6 +99,7 @@ If the two versions have different extractor versions, or one is unknown, the ou
 | At least one real change | Listed, with the number of small changes in it |
 | Only small changes, or no changed line | Counted. Small changes are counted for each rule. `--all` lists them |
 | Different extractor versions | Listed with a mark if there is a real change |
+| A replay made the newer version | Counted. `--all` lists it with a mark (ADR-0064) |
 | An extractor version is unknown | Skipped and counted. The text is from before Drishti kept versions |
 | A first version | Not a change |
 

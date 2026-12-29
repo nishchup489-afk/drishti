@@ -4,7 +4,7 @@ Area: crawler · Status: active
 
 ## Purpose
 
-Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. A record and, for a new file, its name are synced to disk before PostgreSQL points to it. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060). `document` holds the newest text of a page, and `document_version` holds every text it has had. `drishti versions` lists them (ADR-0061), and `drishti diff` shows what changed between two of them. `drishti changes` lists the pages that changed recently (ADR-0062). `drishti replay` reads the newest originals again and shows what today's parser would change, without saving it (ADR-0063).
+Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. A record and, for a new file, its name are synced to disk before PostgreSQL points to it. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060). `document` holds the newest text of a page, and `document_version` holds every text it has had. `drishti versions` lists them (ADR-0061), and `drishti diff` shows what changed between two of them. `drishti changes` lists the pages that changed recently (ADR-0062). `drishti replay` reads the newest originals again and shows what today's parser would change, without saving it (ADR-0063). With `--apply`, it saves a new text if a newer parser is the only reason for it (ADR-0064).
 
 Reviewed against `facd333` on 2026-11-02. “Active” means implementation exists, not that it is integrated into every caller or production-verified.
 
@@ -40,6 +40,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | [ADR-0061](ADR-0061-keep-every-version-of-a-pages-text.md) | decision | Keep the text of every version of a page in its own table | accepted |
 | [ADR-0062](ADR-0062-show-changes-and-hide-only-certain-noise.md) | decision | Show changes between versions line by line and hide only what is certainly noise | accepted |
 | [ADR-0063](ADR-0063-preview-what-todays-parser-would-change.md) | decision | Preview what today's parser would change by reading saved originals again | accepted |
+| [ADR-0064](ADR-0064-save-replayed-text-only-for-parser-changes.md) | decision | Save the result of a replay only if a newer parser is the only reason for it | accepted |
 | [INC-0037](INC-0037-thin-pages-and-competing-sources-replaced-content.md) | incident | Thin pages and competing sources replaced richer content and ownership | resolved |
 
 ## Decisions to record
@@ -67,7 +68,7 @@ The identified decisions for this feature are indexed above. Record new decision
 - Do not send validators before the whole original was checked.
 - Do not log header values or bodies, and do not publish `data/warc/`. The files can hold cookies.
 - Do not store a header that claims an encoding or length the stored body does not have.
-- Do not delete or change a saved version (ADR-0061).
+- Do not delete a saved version or change its text (ADR-0061).
 - Save a version only in the transaction that writes its document.
 - Do not add a statement for unchanged pages.
 - Do not copy the WARC position into a version. Refer to the attempt.
@@ -92,6 +93,12 @@ The identified decisions for this feature are indexed above. Record new decision
 - Keep database work out of the processes that parse for a replay, and keep the output the same for any number of cores.
 - Start processes only through `worker_processes`, so that none is left behind.
 - Take the headers for a replay from the newest 200 visit with this body, not from the visit that stored it.
+- Save a replayed text only if a newer parser is the only reason for the difference. Count everything else with its reason (ADR-0064).
+- Set `replayed` only in `save_replayed`, and never for a visit.
+- Do not change `extractor_version` of a saved version. A proof for a newer parser goes into `confirmed_extractor_version`.
+- Take the locks with `lock_documents` before you write a document, and compare again after that.
+- Do not move `last_seen_at` or the availability in a replay.
+- Restart all crawlers after a change of the parser, before `drishti replay --apply`.
 - Keep removal and revival semantics covered by persistence tests.
 - Fix incremental correctness before recounting and resuming writers.
 - Do not reintroduce a permanent vocabulary worker without an ADR.

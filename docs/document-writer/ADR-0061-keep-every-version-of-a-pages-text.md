@@ -72,6 +72,8 @@ The upsert locks the document row until commit. A second writer waits there, and
 
 After such a change, pages get a new version although the site did not change them. The two versions then have different extractor versions.
 
+`extractor_version` names the parser that made the text and never changes. If `drishti replay --apply` proves that a newer parser gives the same text, `confirmed_extractor_version` names that one. `replayed` marks a version that a replay made (ADR-0064).
+
 ### Existing documents
 
 The migration copies each document as its version 1.
@@ -178,7 +180,7 @@ Migration of 100,000 documents (845 MB) and 1,000,000 attempts (384 MB): 12 seco
 
 ## Rules for future changes
 
-- Do not delete or change a saved version.
+- Do not delete a saved version or change its text.
 - Save a version only in the transaction that writes its document.
 - Do not add a statement for unchanged pages.
 - Do not copy the WARC position into a version. Refer to the attempt.

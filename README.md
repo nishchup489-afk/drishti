@@ -228,6 +228,7 @@ Commands:
 | `poetry run drishti changes` | List the [pages that changed](#list-the-pages-that-changed) recently |
 | `poetry run drishti diff <url>` | Show [what changed](#show-what-changed-on-a-page) between two versions |
 | `poetry run drishti replay` | Preview what [today's parser](#preview-a-parser-change) would change in saved pages |
+| `poetry run drishti replay --apply` | [Save](#save-the-text-of-a-new-parser) the new texts, each as a new version |
 | `poetry run drishti raw show <url>` | Show the [original response](#show-a-stored-page) of a crawled page |
 | `poetry run drishti raw clean` | List [replaced originals](#delete-replaced-originals) that can go; `--apply` deletes them |
 
@@ -311,6 +312,39 @@ With a URL, it shows the difference for that page. Pages that cannot be replayed
 Reading all pages takes a while, so half of the processor cores work on it. `--cores 1` uses the least of the computer, and a higher number is faster. Each core needs about 0.2 GB of memory. Ctrl+C stops the command at any time.
 
 [ADR-0063](docs/document-writer/ADR-0063-preview-what-todays-parser-would-change.md) has the details.
+
+### Save the text of a new parser
+
+After a change of the parser with a new `EXTRACTOR_VERSION`:
+
+1. Run `poetry run drishti replay` and look at the result.
+2. Back up the database.
+3. Restart all crawlers, so that they use the new parser. One that still runs the old code brings the old texts back.
+4. Run `poetry run drishti replay --apply` before the next crawl.
+
+```text
+> poetry run drishti replay --apply
+Pages read again: 400
+      398  same text
+        1  new text saved
+        1  new text not saved
+Could not be replayed: 0
+Skipped: 0
+New text not saved, left to the next crawl: 1
+        1  its canonical URL is another one now
+
+New text saved:
+  https://example.com/prices
+
+New text not saved:
+  https://example.com/team (would be saved as https://example.com/about)
+
+Saved a new version of 1 page. The older versions are kept. Noted for 398 pages that parser version 2 reads the same text.
+```
+
+Each new text becomes a new version, and the older ones stay. The indexer then picks up the page. A text is saved only if the page is the same and a newer parser is the only reason for the difference. Everything else is counted with its reason and left to the next crawl. `drishti changes` does not list the new versions, because the pages did not change.
+
+The command can be stopped at any time. Running it again saves the rest. [ADR-0064](docs/document-writer/ADR-0064-save-replayed-text-only-for-parser-changes.md) has the details.
 
 ### Show a stored page
 
