@@ -1,6 +1,6 @@
 # History 1.5 — Show what changed on a page
 
-December 28, 2026 · Status: part 1 done, part 2 open.
+December 28, 2026 · Status: both commands done, real pages and the `change` table open.
 
 ## What was built
 
@@ -11,16 +11,17 @@ December 28, 2026 · Status: part 1 done, part 2 open.
 3. `--from` and `--to` choose the versions. `--all` shows the noise too. [Command](../../../crawler/monitor.py)
 4. Pairs of example pages are plain files, and a new folder is a new test. [How to add one](../../../tests/crawler/page_diff/README.md)
 5. In a terminal, the output has colors, wrapped lines and marks on the words that differ. A file or a pipe gets plain text. [Terminal view](../../../crawler/page_diff_view.py)
+6. `drishti changes` lists the pages that changed recently, newest first, with the command that shows each change. Pages with only small changes are counted for each rule. [List](../../../crawler/page_changes.py)
 
 Nothing is stored, and the crawler works as before. There is no execution plan, because the change stays in one package and adds no table.
 
 ## What is open
 
-The `change` table, filled while crawling, comes after the rules were tried on real pages. They decide what will be recorded, so they should be right first.
+The `change` table, filled while crawling, comes after the rules were tried on real pages. They decide what will be recorded, so they should be right first. `drishti changes` is the tool for that: it finds the pages, and `--all` shows what was hidden.
 
 ## Measured result
 
-A typical page takes 4 ms and a page of 216 KB takes 86 ms. The terminal view adds 2 ms and 11 ms.
+A typical page takes 4 ms and a page of 216 KB takes 86 ms. The terminal view adds 2 ms and 11 ms. With 20,000 versions of 13 KB, `drishti changes` takes 2.3 seconds, and 5.4 seconds if no change is real.
 
 ## Cases that needed care
 
@@ -34,4 +35,7 @@ A typical page takes 4 ms and a page of 216 KB takes 86 ms. The terminal view ad
 - **Bold text in a heading changes the saved heading but no line.** The command says so instead of claiming that both versions are the same.
 - **Words are marked only in certain pairs.** Each removed line must share at least half of its words with the added line at the same place, and fit no other line as well. Otherwise nothing is marked. Lines over 2,000 characters and blocks of more than 20 lines are not searched, to stay fast.
 - **Page text can look like a color command.** `[red]` or `[link=...]` in a page is shown as it is.
+- **Nearly all changes can be small.** Then a list of 20 real changes could need a very long search. It stops after 1,000 comparisons and says from which date on not everything was checked.
+- **A copied command could run a program.** A page chooses its own canonical URL, and `$(...)` in it would run in a shell. For such a URL, no command is printed.
+- **Rich cut long commands at the edge of the window.** They now stay in one piece, so they can be copied.
 - **Windows failed on an emoji in a pipe.** `drishti diff` writes UTF-8 to a file or pipe. `drishti versions` still fails there.
