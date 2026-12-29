@@ -15,6 +15,7 @@ from typing import Annotated, Any
 import typer
 from asyncpg import PostgresError
 from rich.console import Console
+from rich.progress import Progress
 from rich.table import Table
 from rich.text import Text
 from sqlalchemy import text
@@ -33,7 +34,8 @@ from crawler.page_diff import diff_text
 from crawler.page_diff_view import DiffView
 from crawler.page_versions import NoPair, NoVersions, PageVersion, find_pair, find_versions, version_lines
 from crawler.raw_clean import CleanError, FileResult, clean as clean_raw, interrupted
-from crawler.raw_show import NoStoredPage, describe, find_visit, parse_at, read_visit, terminal_text
+from crawler.raw_show import NoStoredPage, describe, find_visit, parse_at, read_visit, terminal_text, utc_text
+from crawler.replay import CannotReplay, Outcome, Result, Summary, count_pages, replay_all, replay_one, short
 from crawler.worker.monitoring import completed_last_five_minutes, inspect_attempt, worker_statuses
 from crawler.worker.reporting import frontier_counts, recent_failed_attempts
 from crawler.writer.raw_pages import RawRecordError
@@ -335,6 +337,31 @@ async def _load_pair(
         await engine.dispose()
 
 
+async def _replay_one(normalized_url: str) -> Result:
+    engine.echo = False
+    try:
+        return await replay_one(read_only_session, WARC_DIRECTORY, normalized_url)
+    finally:
+        await engine.dispose()
+
+
+async def _replay_all() -> Summary:
+    engine.echo = False
+    try:
+        async with read_only_session() as session:
+            totals = await count_pages(session)
+        summary = Summary(totals)
+        # Shown only in a terminal, and removed at the end.
+        with Progress(console=Console(stderr=True), transient=True, disable=not sys.stderr.isatty()) as progress:
+            task = progress.add_task("Reading pages", total=totals.pages)
+            async for results in replay_all(read_only_session, WARC_DIRECTORY):
+                for result in results: summary.add(result)
+                progress.advance(task)
+        return summary
+    finally:
+        await engine.dispose()
+
+
 async def run_monitor(refresh: int, source_id: int | None, once: bool) -> None:
     engine.echo = False
     try:
@@ -421,13 +448,72 @@ def diff(
         raise _fail(str(error)) from None
     except QUERY_ERRORS as error:
         raise _fail(database_error(error)) from None
+    _print_diff(canonical_url, old, new, show_all=show_all)
+
+
+def _print_diff(canonical_url: str, old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> None:
     if sys.stdout.isatty():
-        # A console with an old encoding shows a character it does not have as a code.
-        if isinstance(sys.stdout, TextIOWrapper): sys.stdout.reconfigure(errors="backslashreplace")
+        _show_missing_characters_as_codes()
         Console().print(DiffView(canonical_url, old, new, show_all))
-        return
-    # In a file or a pipe, Windows would use an old encoding that has no emoji and fail.
-    typer.echo(terminal_text(diff_text(canonical_url, old, new, show_all=show_all).encode()).encode())
+    else:
+        _print_text(diff_text(canonical_url, old, new, show_all=show_all))
+
+
+def _show_missing_characters_as_codes() -> None:
+    # A console with an old encoding does not have every character, and would fail.
+    if isinstance(sys.stdout, TextIOWrapper): sys.stdout.reconfigure(errors="backslashreplace")
+
+
+def _print_text(text: str) -> None:
+    """Print text that can contain anything from a page."""
+    safe = terminal_text(text.encode())
+    if sys.stdout.isatty():
+        _show_missing_characters_as_codes()
+        typer.echo(safe)
+    else:
+        # In a file or a pipe, Windows would use an old encoding that has no emoji and fail.
+        typer.echo(safe.encode())
+
+
+@app.command()
+def replay(
+    url: Annotated[str | None, typer.Argument(help="Page URL. Without it, every page is read.")] = None,
+) -> None:
+    """Preview what today's parser would change in the saved text of pages.
+
+    Reads the newest saved original of each page again, without downloading anything.
+    Only web pages are read, not feeds, sitemaps or API answers. Nothing is saved.
+    """
+    try:
+        if url is None:
+            summary = asyncio.run(_replay_all(), loop_factory=_LOOP_FACTORY)
+            _print_text(f"{summary.text()}\n\nThis was a preview. Nothing was saved.")
+            return
+        result = asyncio.run(_replay_one(_normalized(url)), loop_factory=_LOOP_FACTORY)
+    except (NoVersions, CannotReplay) as error:
+        raise _fail(str(error)) from None
+    except QUERY_ERRORS as error:
+        raise _fail(database_error(error)) from None
+    _print_result(result)
+
+
+def _print_result(result: Result) -> None:
+    date = utc_text(result.visited_at)
+    reason = f": {short(result.reason)}" if result.reason else ""
+    if result.outcome is Outcome.SAME:
+        _print_text(f"URL: {result.url}\n\nNothing would change. Today's parser reads the same text "
+                    f"from the original of {date}.")
+    elif result.new is None:
+        raise _fail(terminal_text(f"Cannot compare {result.url}, original of {date}. "
+                                  f"{result.outcome.value.capitalize()}{reason}".encode()))
+    elif result.old is None:
+        title = " ".join(result.new.title.split())
+        _print_text(f"URL: {result.url}\n\nThis page would change{reason}. From the original of {date}, today's "
+                    f"parser reads {len(result.new.body or ''):,} characters of text with the title: {title}")
+    else:
+        _print_diff(result.url, result.old, result.new, show_all=False)
+        _print_text(f"\nThis page would change{reason}.")
+    _print_text("This was a preview. Nothing was saved.")
 
 
 def _size(count: int) -> str:

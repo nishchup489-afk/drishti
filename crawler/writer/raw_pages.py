@@ -120,6 +120,10 @@ class RawRecordError(Exception):
     """A record is missing or damaged, or is not the one that the database points to."""
 
 
+class RawRecordMissing(RawRecordError):
+    """The WARC file of a record does not exist."""
+
+
 def read_raw_record(directory: Path, pointer: RawRecord) -> StoredResponse:
     """Return one stored response, or raise RawRecordError if any of it is wrong.
 
@@ -131,6 +135,8 @@ def read_raw_record(directory: Path, pointer: RawRecord) -> StoredResponse:
         with open(directory / name, "rb") as file:
             file.seek(pointer.warc_offset)
             member = file.read(pointer.warc_length)
+    except FileNotFoundError as error:
+        raise RawRecordMissing(f"{name} does not exist") from error
     except OSError as error:
         raise RawRecordError(f"{name} cannot be read: {error.strerror}") from error
     if len(member) != pointer.warc_length:

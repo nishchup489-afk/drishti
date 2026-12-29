@@ -104,7 +104,7 @@ def _repack(content, old, new):
 
 
 @pytest.mark.parametrize(("damage", "message"), [
-    (lambda member: None, "cannot be read"),
+    (lambda member: None, "does not exist"),
     (lambda member: b"", "ends inside the record"),
     (lambda member: member[:-1], "ends inside the record"),
     (lambda member: member[:-9] + bytes(9), "is damaged"),
@@ -140,6 +140,15 @@ def test_damaged_record_is_refused_and_its_neighbours_stay_readable(writer, tmp_
         read_raw_record(tmp_path, bad)
     if member is not None:
         assert read_raw_record(tmp_path, first).body == b"page one"
+
+
+def test_file_that_cannot_be_opened_is_not_called_missing(writer, tmp_path):
+    pointer = writer.write(answer(body=b"one"), None)
+    writer.close()
+    (tmp_path / pointer.warc_file).unlink()
+    (tmp_path / pointer.warc_file).mkdir()
+    with pytest.raises(RawRecordError, match="cannot be read"):
+        read_raw_record(tmp_path, pointer)
 
 
 def test_pointer_to_another_record_is_refused(writer, tmp_path):

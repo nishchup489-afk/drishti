@@ -36,7 +36,7 @@ class PageVersion:
     original: str
 
 
-async def _find_document(session: AsyncSession, normalized_url: str) -> tuple[int, str]:
+async def find_document(session: AsyncSession, normalized_url: str) -> tuple[int, str]:
     """Return the ID and the canonical URL of a page. Raises NoVersions.
 
     The page is the document with this URL. If there is none, it is the document that
@@ -64,7 +64,7 @@ async def _find_document(session: AsyncSession, normalized_url: str) -> tuple[in
 
 async def find_versions(session: AsyncSession, normalized_url: str) -> tuple[str, list[PageVersion]]:
     """Return the canonical URL of a page and its versions, oldest first. Raises NoVersions."""
-    document_id, canonical_url = await _find_document(session, normalized_url)
+    document_id, canonical_url = await find_document(session, normalized_url)
     original = aliased(CrawlAttempt)
     # The body is in the visit's own record or, if the visit found the same bytes as
     # before, in the original that its record refers to. Only a cleanup clears a
@@ -94,7 +94,7 @@ async def find_pair(session: AsyncSession, normalized_url: str, from_number: int
     Without to_number, the second one is the newest. Without from_number, the first one is
     the version before the second. Raises NoVersions, or NoPair if the numbers do not fit.
     """
-    document_id, canonical_url = await _find_document(session, normalized_url)
+    document_id, canonical_url = await find_document(session, normalized_url)
     newest = await session.scalar(
         select(func.max(DocumentVersion.version_no)).where(DocumentVersion.document_id == document_id))
     if newest is None:
