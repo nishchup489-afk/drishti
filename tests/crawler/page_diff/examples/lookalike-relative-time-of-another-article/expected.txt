@@ -1,0 +1,9 @@
+Text, under "News"
+- How to bake bread
++ How to fix a bike
+
+Text, under "News"
+- 3 days ago
++ 4 days ago
+
+1 small change hidden: relative time. Add --all to see it.

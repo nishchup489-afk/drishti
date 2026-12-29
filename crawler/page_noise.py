@@ -7,6 +7,7 @@ hiding a real change is worse than showing noise. ADR-0062 has the reasons.
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 
 _YEAR = r"(?:19|20)\d\d"
 _MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
@@ -39,6 +40,13 @@ _PAGE = r"(?:(?:this )?(?:page|article|post|document|guide)(?: was)? )?"
 _YEARS = rf"{_YEAR}(?: ?[-–] ?(?:{_YEAR}|present))?"
 
 _COUNT_NAME = "view or comment count"
+_AGE_NAME = "relative time"
+_UNITS = {"second": 1, "minute": 60, "hour": 3_600, "day": 86_400, "week": 604_800, "month": 2_629_800, "year": 31_557_600}
+_AGE_PART = rf"(?:\d+|an?) (?:{'|'.join(_UNITS)})s?"
+# Such as "10 days ago", "(2 weeks ago)" or "| Ended 1 year and 3 months ago". With other
+# words in front of it, as in "backups from up to 1 year ago", it may be a limit.
+_AGE = re.compile(rf"((?:^|[|;,(·•] ?)(?:[a-z]+ed )?){_AGE_PART}(?:(?:,| and|, and)? {_AGE_PART})* ago(?= ?(?:$|[|;,)·•]))",
+                  re.IGNORECASE)
 # Name in the output, pattern. The first group stays in the line and the rest is cut out,
 # apart from the unit of a counter.
 _RULES = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
@@ -59,16 +67,16 @@ _RULES = tuple((name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
 ))
 
 
-def cut_noise(line: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+def cut_noise(line: str, *, in_table: bool = False) -> tuple[str, tuple[tuple[str, str], ...]]:
     """Return a line without its noise, and each cut part with the name of its rule.
 
     If the first values of two lines are equal, noise_names says whether they differ only
-    in noise. Do not call this for code, a heading, a title or a line of a table, where a
-    number or a date may be the content itself.
+    in noise. Do not call this for code, a heading or a title, where a number or a date may
+    be the content itself. In a table that is so too, and only relative times are cut.
     """
     line = " ".join(line.split())
     parts = []
-    for name, pattern in _RULES:
+    for name, pattern in (*(() if in_table else _RULES), (_AGE_NAME, _AGE)):
         def cut(match: re.Match[str]) -> str:
             kept = "".join(group for group in match.groups() if group)
             parts.append((name, match[0]))
@@ -78,13 +86,17 @@ def cut_noise(line: str) -> tuple[str, tuple[tuple[str, str], ...]]:
     return line, tuple(parts)
 
 
-def noise_names(old: tuple[tuple[str, str], ...], new: tuple[tuple[str, str], ...]) -> tuple[str, ...] | None:
+def noise_names(
+    old: tuple[tuple[str, str], ...], new: tuple[tuple[str, str], ...], elapsed: timedelta,
+) -> tuple[str, ...] | None:
     """Name the rules whose parts differ between two lines that are equal without them.
 
-    Returns None if a part may be a real change.
+    The time between the two visits is elapsed. Returns None if a part may be a real change.
     """
     changed = [(name, was, now) for (name, was), (_, now) in zip(old, new) if was != now]
     if any(name == _COUNT_NAME and _may_be_limit(was, now) for name, was, now in changed):
+        return None
+    if any(name == _AGE_NAME and not _same_event(was, now, elapsed) for name, was, now in changed):
         return None
     return tuple(dict.fromkeys(name for name, _, _ in changed))
 
@@ -97,6 +109,27 @@ def _may_be_limit(old: str, new: str) -> bool:
     """
     (was, was_round), (now, now_round) = _count(old), _count(new)
     return now < was or was_round and now_round
+
+
+def _same_event(old: str, new: str, elapsed: timedelta) -> bool:
+    """Whether a relative time grew by the time between the visits.
+
+    If it did not, as in "9 days ago" and then "2 days ago", something new happened.
+    """
+    (old_least, old_most), (new_least, new_most) = _age(old), _age(new)
+    return new_least - old_most <= elapsed.total_seconds() <= new_most - old_least
+
+
+def _age(part: str) -> tuple[float, float]:
+    """Return the least and the most seconds that a relative time can stand for.
+
+    A site can round "2 days" down from almost 3 days, or up from 1.5 days.
+    """
+    seconds = unit = 0
+    for number, name in re.findall(rf"(\d+|an?) ({'|'.join(_UNITS)})", part.lower()):
+        unit = _UNITS[name]
+        seconds += (int(number) if number.isdigit() else 1) * unit
+    return seconds - unit / 2, seconds + unit
 
 
 def _count(part: str) -> tuple[float, bool]:
