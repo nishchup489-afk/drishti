@@ -1,4 +1,4 @@
-"""Read saved originals again with today's parser, for `drishti replay`. Saves nothing."""
+"""Read saved originals again with today's parser, for `drishti replay`. Saves only with --apply."""
 from __future__ import annotations
 
 import asyncio
@@ -6,9 +6,11 @@ from collections import Counter, defaultdict, deque
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import AbstractAsyncContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
+from functools import partial
+from itertools import batched
 from math import ceil
 from pathlib import Path
 
@@ -25,8 +27,9 @@ from crawler.policy_and_politeness.robots_policy import RobotsDecision
 from crawler.processing import EXTRACTOR_VERSION, ProcessedDocument, ProcessingResult, process
 from crawler.raw_show import read_visit
 from crawler.records import FetchRecord, StoredResponse
+from crawler.worker.jobs.jobs import retry_deadlocked_finalization
 from crawler.worker.jobs.resources import parse_resource
-from crawler.writer.documents import page_owned
+from crawler.writer.documents import confirm_versions, lock_documents, page_owned, save_replayed
 from crawler.writer.raw_pages import RawRecordMissing
 from db.models.crawl_attempt import CrawlAttempt
 from db.models.crawler_frontier import CrawlTarget
@@ -36,6 +39,8 @@ from db.models.documents import Document
 OpenSession = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 _BATCH = 50
+# Pages in one transaction of --apply. Crawlers wait for it if they bring one of these pages.
+_SAVED_TOGETHER = 10
 # The summary names at most this many pages for each outcome.
 _MAX_LISTED = 20
 
@@ -58,7 +63,9 @@ class Outcome(Enum):
     STRUCTURED = "text came from a feed or an API"
 
 
-_READ = (Outcome.SAME, Outcome.CHANGED, Outcome.NO_TEXT, Outcome.OTHER_ADDRESS)
+# The two lines that --apply shows instead of "would change"
+_SAVED = "new text saved"
+_NOT_SAVED = "new text not saved"
 _NOT_READ = (Outcome.MISSING, Outcome.DAMAGED, Outcome.REJECTED, Outcome.REPLACED)
 
 
@@ -71,12 +78,18 @@ class Result:
     # The newest visit that was parsed. Its answer was read again.
     visited_at: datetime
     reason: str = ""
-    # Only for a page that would change: today's text, and the saved text if there is one.
-    # Today's text has no version number, because it is not saved.
+    # Only for a page that would change: today's text. It has no version number.
     new: DocumentVersion | None = None
+    # The saved text of a page with the same text or another one, if there is one
     old: DocumentVersion | None = None
     # Whether the saved text was read from the original that was read again now.
     same_original: bool = True
+    # Whether --apply writes something: a new text, or that today's parser gives the same one
+    to_save: bool = False
+    # Why --apply does not save the text of a page that would change
+    not_saved: str = ""
+    # Set after it was written
+    saved: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +129,10 @@ class _Stored:
     version: DocumentVersion | None
 
 
+# What today's parser makes of an original, or why there is nothing
+type _Replayed = ProcessingResult | tuple[Outcome, str]
+
+
 async def count_pages(session: AsyncSession) -> Totals:
     """Count what replay_all() will read, and what it cannot or should not read."""
     has_original = CrawlTarget.raw_attempt_id.is_not(None)
@@ -129,24 +146,35 @@ async def count_pages(session: AsyncSession) -> Totals:
     ))).one())
 
 
-async def replay_one(open_session: OpenSession, directory: Path, normalized_url: str) -> Result:
-    """Replay the newest original of one page. Raises NoVersions or CannotReplay."""
+async def replay_one(
+    open_session: OpenSession, directory: Path, normalized_url: str, *, save_session: OpenSession | None = None,
+) -> Result:
+    """Replay the newest original of one page. Raises NoVersions or CannotReplay.
+
+    With save_session, the result is saved as in replay_all().
+    """
     async with open_session() as session:
         target_id, canonical_url = await _find_target(session, normalized_url)
-    async for results in _replay(open_session, directory, target_id):
+    async for results in _replay(open_session, directory, target_id, save_session=save_session):
         # An address that brings another page now also has a result for the page it brought before.
         return next((result for result in results if result.url == canonical_url), results[0])
     raise CannotReplay("This page was deleted a moment ago")
 
 
-async def replay_all(open_session: OpenSession, directory: Path, *, cores: int) -> AsyncIterator[list[Result]]:
+async def replay_all(
+    open_session: OpenSession, directory: Path, *, cores: int, save_session: OpenSession | None = None,
+) -> AsyncIterator[list[Result]]:
     """Replay the newest original of every page and yield the results, one page at a time.
 
     With more than one core, as many other processes read and parse the pages. The
     results and their order stay the same. A batch of pages has no session open while
     it is read and parsed. Raises BrokenProcessPool if one of the processes dies.
+
+    With save_session, which opens a transaction that can write, results with to_save are
+    saved before they are yielded. A few pages share a transaction, and a page is saved
+    completely or not at all.
     """
-    async for results in _replay(open_session, directory, cores=cores):
+    async for results in _replay(open_session, directory, cores=cores, save_session=save_session):
         yield results
 
 
@@ -178,6 +206,7 @@ async def _find_target(session: AsyncSession, normalized_url: str) -> tuple[int,
 
 async def _replay(
     open_session: OpenSession, directory: Path, target_id: int | None = None, *, cores: int = 1,
+    save_session: OpenSession | None,
 ) -> AsyncIterator[list[Result]]:
     # With one batch at a time, most cores would be idle at its end. The limit also
     # bounds how many pages are in memory.
@@ -194,7 +223,8 @@ async def _replay(
                     more = len(pages) == _BATCH
                     if pages:
                         only = CrawlTarget.id > pages[-1].target_id
-                        batches.append(asyncio.create_task(_replay_batch(open_session, directory, pages, pool)))
+                        batches.append(asyncio.create_task(
+                            _replay_batch(open_session, save_session, directory, pages, pool)))
                     continue
                 # On Windows, Ctrl+C is noticed only when something wakes the event loop.
                 while not batches[0].done():
@@ -206,25 +236,79 @@ async def _replay(
 
 
 async def _replay_batch(
-    open_session: OpenSession, directory: Path, pages: Sequence[_Page], pool: ProcessPoolExecutor | None,
+    open_session: OpenSession, save_session: OpenSession | None, directory: Path, pages: Sequence[_Page],
+    pool: ProcessPoolExecutor | None,
 ) -> list[list[Result]]:
     results = []
     while pages:
         replayed = await _read_pages(directory, pages, pool)
         async with open_session() as session:
-            now = await _load_pages(session, CrawlTarget.id.in_(list(replayed)))
-            before = {page.target_id: page.position() for page in pages}
-            steady = [page for page in now if page.position() == before[page.target_id]]
-            documents = await _load_documents(session, steady, replayed)
-        results += [list(_compare(page, replayed[page.target_id], documents)) for page in steady]
+            compared, moved = await _compare_pages(session, pages, replayed)
+        if save_session is not None:
+            to_save = [page for page in pages if any(result.to_save for result in compared.get(page.target_id, ()))]
+            for group in batched(to_save, _SAVED_TOGETHER):
+                saved, moved_later = await retry_deadlocked_finalization(partial(_save, save_session, group, replayed))
+                moved += moved_later
+                for page in group:
+                    if page.target_id in saved:
+                        compared[page.target_id] = saved[page.target_id]
+                    else:
+                        del compared[page.target_id]
+        results += compared.values()
         # Crawled or moved since the first look, so the text and the original may not belong together.
-        pages = [page for page in now if page.position() != before[page.target_id]]
+        pages = moved
     return results
+
+
+async def _compare_pages(
+    session: AsyncSession, pages: Sequence[_Page], replayed: Mapping[int, _Replayed],
+) -> tuple[dict[int, list[Result]], list[_Page]]:
+    """Return the results by target ID, and the pages that must be read again."""
+    before = {page.target_id: page.position() for page in pages}
+    now = await _load_pages(session, CrawlTarget.id.in_(list(before)))
+    steady = [page for page in now if page.position() == before[page.target_id]]
+    documents = await _load_documents(session, steady, replayed)
+    return ({page.target_id: list(_compare(page, replayed[page.target_id], documents)) for page in steady},
+            [page for page in now if page.position() != before[page.target_id]])
+
+
+async def _save(
+    save_session: OpenSession, pages: Sequence[_Page], replayed: Mapping[int, _Replayed],
+) -> tuple[dict[int, list[Result]], list[_Page]]:
+    """Compare the pages again while no other writer can change them, and save what is still to save."""
+    documents = {(page.target_id, document.canonical_url): document for page in pages
+                 if isinstance(result := replayed[page.target_id], ProcessingResult) for document in result.documents}
+    async with save_session() as session:
+        await lock_documents(session, list(documents.values()))
+        compared, moved = await _compare_pages(session, pages, replayed)
+        confirmed = []
+        for page in pages:
+            results = compared.get(page.target_id, [])
+            for number, result in enumerate(results):
+                if not result.to_save:
+                    continue
+                assert result.old is not None and page.visit is not None
+                if result.outcome is Outcome.SAME:
+                    confirmed.append(result.old.id)
+                else:
+                    await save_replayed(
+                        session, documents[page.target_id, result.url], crawl_attempt_id=page.visit.id,
+                        # The date of a text from before versions existed can be later than its visit.
+                        fetched_at=max(_downloaded_at(page.visit), result.old.fetched_at))
+                results[number] = replace(result, saved=True)
+        if confirmed:
+            await confirm_versions(session, confirmed)
+    return compared, moved
+
+
+def _downloaded_at(visit: CrawlAttempt) -> datetime:
+    finished = (visit.telemetry or {}).get("fetch_finished_at")
+    return datetime.fromisoformat(finished) if finished else visit.started_at
 
 
 async def _read_pages(
     directory: Path, pages: Sequence[_Page], pool: ProcessPoolExecutor | None,
-) -> dict[int, ProcessingResult | tuple[Outcome, str]]:
+) -> dict[int, _Replayed]:
     if pool is not None:
         loop = asyncio.get_running_loop()
         return dict(zip([page.target_id for page in pages], await asyncio.gather(
@@ -257,7 +341,7 @@ async def _load_pages(session: AsyncSession, only) -> list[_Page]:
         .order_by(CrawlTarget.id).limit(_BATCH))]
 
 
-def _read_again(directory: Path, page: _Page) -> ProcessingResult | tuple[Outcome, str]:
+def _read_again(directory: Path, page: _Page) -> _Replayed:
     """Do with the stored answer what the crawler does with a downloaded one, or say why not."""
     if page.visit is None or page.source.warc_file is None:
         return Outcome.MISSING, "its original was deleted"
@@ -288,7 +372,7 @@ def _as_fetched(answer: StoredResponse, body: bytes) -> FetchRecord:
 
 
 async def _load_documents(
-    session: AsyncSession, pages: Sequence[_Page], replayed: Mapping[int, ProcessingResult | tuple[Outcome, str]],
+    session: AsyncSession, pages: Sequence[_Page], replayed: Mapping[int, _Replayed],
 ) -> dict[str, _Stored]:
     """Return the documents that the pages would write or have written, by canonical URL."""
     urls = {url for page in pages for url in _saved_as(page)}
@@ -316,7 +400,7 @@ def _saved_as(page: _Page) -> list[str]:
 
 
 def _compare(
-    page: _Page, replayed: ProcessingResult | tuple[Outcome, str], documents: Mapping[str, _Stored],
+    page: _Page, replayed: _Replayed, documents: Mapping[str, _Stored],
 ) -> Iterator[Result]:
     visited_at = (page.visit or page.source).started_at
     if not isinstance(replayed, ProcessingResult):
@@ -350,63 +434,111 @@ def _compare_document(
     if stored is not None and not stored.from_page:
         return Result(url, Outcome.STRUCTURED, visited_at)
     own = stored is not None and stored.target_id == page.target_id
+    # The crawl may have found no text in the newest original, or saved it under another URL.
+    same_original = url in saved_as
     if stored is not None and not moved:
         # The writer adds a version under the same condition.
         if stored.content_hash == document.content_hash:
-            return Result(url, Outcome.SAME, visited_at)
+            version = stored.version
+            return Result(url, Outcome.SAME, visited_at, old=version, to_save=(
+                own and same_original and version is not None and _newest_parser(version) < EXTRACTOR_VERSION))
         # The saved text belongs to this address only if it was the last one to write it.
         if not own:
             return Result(url, Outcome.OTHER_ADDRESS, visited_at)
     old = stored.version if stored is not None and own else None
-    # The crawl may have found no text in the newest original, or saved it under another URL.
-    same_original = url in saved_as
+    reason = not_saved = ""
     if moved:
-        reason = f"would be saved as {document.canonical_url}"
+        reason, not_saved = f"would be saved as {document.canonical_url}", "its canonical URL is another one now"
     elif old is None:
-        reason = "has no saved text"
-    else:
-        reason = "" if same_original else "the saved text is from an earlier original"
+        reason = not_saved = "has no saved text"
+    elif not same_original:
+        reason = not_saved = "the saved text is from an earlier original"
+    elif _newest_parser(old) == EXTRACTOR_VERSION:
+        not_saved = f"the text differs although the parser version is still {EXTRACTOR_VERSION}"
+    elif _newest_parser(old) > EXTRACTOR_VERSION:
+        not_saved = f"a newer parser than version {EXTRACTOR_VERSION} made the saved text"
     new = DocumentVersion(
         fetched_at=visited_at, content_hash=document.content_hash, title=document.title,
         description=document.description, body=document.body, extractor_version=EXTRACTOR_VERSION,
         metadata_={"headings": document.headings, "code_blocks": document.code_blocks})
-    return Result(url, Outcome.CHANGED, visited_at, reason, new, old, same_original)
+    return Result(url, Outcome.CHANGED, visited_at, reason, new, old, same_original,
+                  to_save=not not_saved, not_saved=not_saved)
+
+
+def _newest_parser(version: DocumentVersion) -> int:
+    """The newest parser version that is known to give this text, or 0."""
+    return max(version.extractor_version or 0, version.confirmed_extractor_version or 0)
 
 
 class Summary:
-    """Counts the results of all pages and names some of them."""
+    """Counts the results of all pages and names some of them.
 
-    def __init__(self, totals: Totals) -> None:
+    With apply, it says what was saved. Without, it says what --apply would leave out.
+    """
+
+    def __init__(self, totals: Totals, *, apply: bool = False) -> None:
         self._totals = totals
-        self._counts: Counter[Outcome] = Counter()
-        self._listed: defaultdict[Outcome, list[str]] = defaultdict(list)
+        self._apply = apply
+        self._counts: Counter[str] = Counter()
+        self._not_saved: Counter[str] = Counter()
+        self._listed: defaultdict[str, list[str]] = defaultdict(list)
+        # Pages with the same text for which that was recorded
+        self._confirmed = 0
 
     def add(self, result: Result) -> None:
-        self._counts[result.outcome] += 1
-        listed = self._listed[result.outcome]
+        name, reason = result.outcome.value, result.reason
+        if result.outcome is Outcome.SAME:
+            self._confirmed += result.saved
+        elif result.outcome is Outcome.CHANGED:
+            if result.not_saved:
+                self._not_saved[result.not_saved] += 1
+            if self._apply:
+                name, reason = (_SAVED, "") if result.saved else (_NOT_SAVED, reason or result.not_saved)
+        self._counts[name] += 1
+        listed = self._listed[name]
         if len(listed) < _MAX_LISTED:
-            listed.append(result.url + (f" ({short(result.reason)})" if result.reason else ""))
+            listed.append(result.url + (f" ({short(reason)})" if reason else ""))
 
     def text(self) -> str:
-        """Write the counts, then the pages that would change or could not be replayed."""
+        """Write the counts, then the pages that changed or could not be replayed."""
         counts, totals = self._counts, self._totals
-        read = [(counts[outcome], outcome.value) for outcome in _READ]
+        # The first two numbers are shown even if they are zero.
+        main = [Outcome.SAME.value, _SAVED if self._apply else Outcome.CHANGED.value]
+        changed = [main[1], _NOT_SAVED] if self._apply else [main[1]]
+        read = [(counts[name], name)
+                for name in (main[0], *changed, Outcome.NO_TEXT.value, Outcome.OTHER_ADDRESS.value)]
         not_read = [(totals.without_original, "no original, because they were crawled before Drishti kept them"),
-                    *((counts[outcome], outcome.value) for outcome in _NOT_READ)]
+                    *((counts[outcome.value], outcome.value) for outcome in _NOT_READ)]
         skipped = [(totals.other_kinds, "feeds, sitemaps and API answers"),
                    (totals.structured, Outcome.STRUCTURED.value)]
+        parts = [("Pages read again", read), ("Could not be replayed", not_read), ("Skipped", skipped)]
+        if self._not_saved:
+            title = "New text not saved, left to the next crawl" if self._apply else "New text that --apply would not save"
+            parts.append((title, [(count, reason) for reason, count in self._not_saved.most_common()]))
         lines = []
-        for title, rows in (("Pages read again", read), ("Could not be replayed", not_read), ("Skipped", skipped)):
+        for title, rows in parts:
             lines.append(f"{title}: {sum(count for count, _ in rows):,}")
-            # The two main numbers are shown even if they are zero.
-            lines += [f"{count:>9,}  {name}" for count, name in rows
-                      if count or name in (Outcome.SAME.value, Outcome.CHANGED.value)]
-        for outcome in (Outcome.CHANGED, *_NOT_READ):
-            if listed := self._listed[outcome]:
-                lines += ["", f"{outcome.value.capitalize()}:", *(f"  {line}" for line in listed)]
-                if more := counts[outcome] - len(listed):
+            lines += [f"{count:>9,}  {name}" for count, name in rows if count or name in main]
+        for name in (*changed, *(outcome.value for outcome in _NOT_READ)):
+            if listed := self._listed[name]:
+                lines += ["", f"{name.capitalize()}:", *(f"  {line}" for line in listed)]
+                if more := counts[name] - len(listed):
                     lines.append(f"  and {more:,} more")
-        return "\n".join(lines)
+        return "\n".join([*lines, "", self._closing()])
+
+    def _closing(self) -> str:
+        if not self._apply:
+            return "This was a preview. Nothing was saved."
+        saved, sentences = self._counts[_SAVED], []
+        if saved:
+            sentences.append(f"Saved a new version of {_pages(saved)}. The older versions are kept.")
+        if self._confirmed:
+            sentences.append(f"Noted for {_pages(self._confirmed)} that parser version {EXTRACTOR_VERSION} reads the same text.")
+        return " ".join(sentences) or "Nothing had to be saved."
+
+
+def _pages(count: int) -> str:
+    return f"{count:,} page{'' if count == 1 else 's'}"
 
 
 def short(reason: str) -> str:

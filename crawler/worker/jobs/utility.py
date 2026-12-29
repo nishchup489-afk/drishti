@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
-from sqlalchemy import Integer, Text, and_, column, func, or_, select, update, values
+from sqlalchemy import Text, and_, column, func, or_, select, update, values
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -28,7 +28,7 @@ from crawler.scheduler.repository import complete_target, fail_target
 from crawler.worker.jobs.schemas import JobOutcome, JobResult, TargetAction
 from crawler.worker.jobs.constants import _AGENT_SCOPE, _DIRECTIVE_SPLIT, _RETRY_AFTER_CAP_SECONDS
 from crawler.writer.attempts import finish_attempt
-from crawler.writer.documents import is_structured_record, page_owned, store_documents
+from crawler.writer.documents import is_structured_record, lock_documents, page_owned, store_documents
 from crawler.worker.telemetry import event
 
 
@@ -251,15 +251,6 @@ async def _apply_noindex(session, parsed, processed):
             )
 
 
-def _lock_keys_statement(keys: list[str]):
-    """Take every advisory lock in one round trip, in the given (sorted) order."""
-    key = column("key", Text)
-    ordered = values(key, column("position", Integer), name="lock_keys").data(
-        [(value, position) for position, value in enumerate(keys)])
-    return (select(func.pg_advisory_xact_lock(func.hashtextextended(ordered.c.key, 0)))
-            .select_from(ordered).order_by(ordered.c.position))
-
-
 def _lookup_statement(documents):
     """For each (canonical_url, content_hash): the stored hash at that URL and
     one other document with the same content, in one round trip."""
@@ -280,10 +271,7 @@ async def _store_processed_documents(session, processed, *, source_id, target_id
     documents = processed.documents
     if not documents:
         return documents_saved, documents_stored, skipped
-    # Serialize observations of the same identity/hash across workers.
-    lock_keys = sorted({key for d in documents for key in
-                        ("canonical:" + d.canonical_url, "content:" + d.content_hash)})
-    await session.execute(_lock_keys_statement(lock_keys))
+    await lock_documents(session, documents)
     stored_state = {url: (exists, content_hash, duplicate)
                     for url, exists, content_hash, duplicate in await session.execute(_lookup_statement(documents))}
     versions = []

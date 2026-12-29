@@ -34,6 +34,8 @@ class PageVersion:
     title: str
     # What became of the original response: "stored", "deleted", "not stored" or "unknown"
     original: str
+    # Whether a replay made this text from the original of the version before
+    replayed: bool
 
 
 async def find_document(session: AsyncSession, normalized_url: str) -> tuple[int, str]:
@@ -77,7 +79,8 @@ async def find_versions(session: AsyncSession, normalized_url: str) -> tuple[str
         else_=literal("stored"),
     )
     versions = [PageVersion(*row) for row in await session.execute(
-        select(DocumentVersion.version_no, DocumentVersion.fetched_at, DocumentVersion.title, state)
+        select(DocumentVersion.version_no, DocumentVersion.fetched_at, DocumentVersion.title, state,
+               DocumentVersion.replayed)
         .outerjoin(CrawlAttempt, CrawlAttempt.id == DocumentVersion.crawl_attempt_id)
         .outerjoin(original, original.id == CrawlAttempt.warc_refers_to_id)
         .where(DocumentVersion.document_id == document_id)
@@ -137,7 +140,8 @@ def _visited_document(normalized_url: str):
 def version_lines(canonical_url: str, versions: Sequence[PageVersion]) -> str:
     """Write the list as text. The dates can be passed to `drishti raw show --at`."""
     rows = [("Version", "Date (UTC)", "Original", "Title")]
-    rows += [(str(v.number), utc_text(v.fetched_at), v.original, " ".join(v.title.split())) for v in versions]
+    rows += [(f"{v.number}{' (replay)' if v.replayed else ''}", utc_text(v.fetched_at), v.original,
+              " ".join(v.title.split())) for v in versions]
     widths = [max(len(row[column]) for row in rows) for column in range(3)]
     lines = ["  ".join([*(cell.ljust(width) for cell, width in zip(row, widths)), row[3]]) for row in rows]
     return "\n".join([f"URL: {canonical_url}", "", *lines])

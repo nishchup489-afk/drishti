@@ -11,7 +11,7 @@ from itertools import batched
 
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.text import Text
-from sqlalchemy import Row, and_, select, tuple_
+from sqlalchemy import Row, and_, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -54,6 +54,8 @@ class PageChanges:
     # Pairs whose texts have no changed line at all
     equal: int = 0
     skipped: int = 0
+    # Pairs whose newer text a replay made. The page itself did not change.
+    replayed: int = 0
     # Why the search ended before the oldest version. None if it did not.
     stopped: str | None = None
 
@@ -71,6 +73,9 @@ class PageChanges:
             yield Text(f"{_count(self.small, 'pair')} had only small changes: {names}. {self._hint()}")
         if self.equal:
             yield Text(f"{_count(self.equal, 'pair')} had no changed line. {self._hint()}")
+        if self.replayed:
+            yield Text(f"{_count(self.replayed, 'pair')} came from a replay: "
+                       f"only Drishti's parser changed, not the page. {self._hint()}")
         if self.skipped:
             yield Text(f"Skipped {_count(self.skipped, 'pair')} with a text from before Drishti kept versions.")
         yield (Text("All saved versions were checked.") if self.stopped is None
@@ -105,7 +110,8 @@ async def find_changes(open_session: OpenSession, *, limit: int, show_all: bool)
             return found
         # A first version has no older one and is not a change.
         for part in batched((row for row in rows if row.older_id is not None), _PAIRS):
-            texts = await _read_texts(open_session, [row.id for row in part if _is_known(row)])
+            texts = await _read_texts(open_session, [
+                row.id for row in part if (show_all if row.replayed else _is_known(row))])
             for row in part:
                 if len(found.entries) == limit:
                     found.stopped = _stopped(_count(limit, "change"), row.fetched_at)
@@ -113,7 +119,9 @@ async def find_changes(open_session: OpenSession, *, limit: int, show_all: bool)
                 if found.compared == most:
                     found.stopped = _stopped(_count(most, "comparison"), row.fetched_at)
                     return found
-                if not _is_known(row):
+                if row.replayed and not show_all:
+                    found.replayed += 1
+                elif not row.replayed and not _is_known(row):
                     found.skipped += 1
                 # A page can be deleted between the two reads.
                 elif row.id in texts:
@@ -130,8 +138,9 @@ def _is_known(row: Row) -> bool:
 async def _read_rows(open_session: OpenSession, last: Row | None) -> Sequence[Row]:
     """Read the next versions after the last one, newest first, each with the one before it."""
     query = (
-        select(DocumentVersion.id, DocumentVersion.fetched_at, DocumentVersion.extractor_version,
-               _older.id.label("older_id"), _older.extractor_version.label("older_extractor_version"))
+        select(DocumentVersion.id, DocumentVersion.fetched_at, DocumentVersion.extractor_version, DocumentVersion.replayed,
+               _older.id.label("older_id"),
+               func.coalesce(_older.extractor_version, _older.confirmed_extractor_version).label("older_extractor_version"))
         .outerjoin(_older, _IS_PAIR)
         .order_by(DocumentVersion.fetched_at.desc(), DocumentVersion.id.desc()).limit(_ROWS))
     if last is not None:
@@ -160,7 +169,9 @@ def _compare(found: PageChanges, url: str, old: DocumentVersion, new: DocumentVe
     real = [change for change in comparison.changes if not change.noise]
     found.compared += 1
     names = list(dict.fromkeys(name for change in comparison.changes for name in change.noise))
-    if not comparison.changes:
+    if new.replayed:
+        found.replayed += 1
+    elif not comparison.changes:
         found.equal += 1
     elif not real:
         found.small += 1
@@ -168,7 +179,7 @@ def _compare(found: PageChanges, url: str, old: DocumentVersion, new: DocumentVe
     if not real and not found.show_all:
         return
 
-    dim = "" if real else "dim"
+    dim = "" if real and not new.replayed else "dim"
     title = Text(f"{date_text(new.fetched_at)}  ", style=dim).append(_cut(new.title, _MAX_TITLE), style="bold")
     summary = Text("  ", style=dim).append_text(summary_text(comparison.changes, show_all=found.show_all))
     if found.show_all and names:
@@ -180,7 +191,9 @@ def _compare(found: PageChanges, url: str, old: DocumentVersion, new: DocumentVe
         lines.append(Text("  Under: ", style=dim).append(
             " · ".join(_cut(heading, _MAX_HEADING) for heading in headings[:_MAX_HEADINGS])
             + (f" and {rest} more" if rest > 0 else "")))
-    if comparison.note:
+    if new.replayed:
+        lines.append(Text("  Only Drishti's parser changed here. The page is the same.", style=dim))
+    elif comparison.note:
         lines.append(Text("  Drishti's parser changed between these versions. This may not be a change of the page.",
                           style="yellow"))
     found.entries.append(lines)

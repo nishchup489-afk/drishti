@@ -5,42 +5,22 @@ Needs TEST_DATABASE_URL: a migrated, dedicated database with "test" in its name.
 import asyncio
 import os
 import re
-import subprocess
 import sys
-import time
 from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
 import typer.testing
 from sqlalchemy import update
 
 from crawler import monitor, replay as replay_module
-from crawler.frontier.repository import enqueue_targets
 from crawler.replay import Summary, Totals
 from db.models.documents import Document
-from db.schemas.crawler_frontier import CrawlTargetCreate
 from tests.raw_site import ok, page
+from tests.replay_program import add_pages
 
-PROGRAM = Path(__file__).with_name("replay_process.py")
-ROOT = Path(__file__).parents[3]
 _LEFT_SEMAPHORES = (
     r"(\S+resource_tracker\.py:\d+: UserWarning: resource_tracker: There appear to be \d+ leaked semaphore objects "
     r"to clean up at shutdown: \{[^}\n]*\}\n  warnings\.warn\(\n)?")
-
-
-async def add_pages(site, answers):
-    """Crawl one page for each answer. The first one is the page of the site."""
-    first, crawled = site.url, []
-    for number, answer in enumerate(answers):
-        if number:
-            site.url = f"{first}-{number}"
-            async with site.factory() as session, session.begin():
-                await enqueue_targets(session, [CrawlTargetCreate(
-                    source_id=site.source_id, fetch_url=site.url, normalized_url=site.url)])
-        crawled.append((site.url, (await site.crawl(answer))[1]))
-    site.url = first
-    return crawled
 
 
 @pytest.fixture
@@ -127,7 +107,8 @@ async def test_impossible_number_of_cores(replay_command, cores):
 def test_default_leaves_cores_free(monkeypatch, available, expected):
     used = []
 
-    async def replay_all(cores):
+    async def replay_all(cores, *, apply):
+        assert not apply
         used.append(cores)
         return Summary(Totals(0, 0, 0, 0))
 
@@ -135,44 +116,6 @@ def test_default_leaves_cores_free(monkeypatch, available, expected):
     monkeypatch.setattr(monitor, "_replay_all", replay_all)
     assert typer.testing.CliRunner().invoke(monitor.app, ["replay"]).exit_code == 0
     assert used == [expected]
-
-
-def _is_running(pid: int) -> bool:
-    if sys.platform == "win32":
-        return str(pid) in subprocess.run(["tasklist", "/fi", f"PID eq {pid}", "/nh"], capture_output=True, text=True).stdout
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
-@pytest.fixture
-def program(site, tmp_path):
-    """Run `drishti replay` as a program of its own, and check that no process is left."""
-    async def run(cores, *, action="", seconds=0.0):
-        site.writer.close()
-        notes = tmp_path / "notes"
-        notes.mkdir()
-        environment = {
-            **os.environ, "DATABASE_URL": os.environ["TEST_DATABASE_URL"], "PYTHONPATH": str(ROOT),
-            "REPLAY_NOTES": str(notes), "REPLAY_WARC": str(site.directory), "REPLAY_ACTION": action,
-            "REPLAY_SECONDS": str(seconds)}
-        # A console or session of its own, so that Ctrl+C does not reach the tests.
-        alone = ({"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32"
-                 else {"start_new_session": True})
-        result = await asyncio.to_thread(
-            subprocess.run, [sys.executable, str(PROGRAM), "replay", "--cores", str(cores)],
-            env=environment, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=60, **alone)
-        ended = time.time()
-        workers = [int(note.name.rpartition("-")[2]) for note in notes.glob("process-worker-*")]
-        while (left := [pid for pid in workers if _is_running(pid)]) and time.time() < ended + 10:
-            await asyncio.sleep(0.1)
-        assert left == []
-        acted = notes / "acted"
-        return result, len(workers), ended - acted.stat().st_mtime if acted.exists() else None
-
-    return run
 
 
 # A test computer can have only two cores.

@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 
-from sqlalchemy import ARRAY, BigInteger, DateTime, Text, and_, bindparam, case, cast, column, func, literal, or_, select, text, true, update, values
+from sqlalchemy import ARRAY, BigInteger, Boolean, DateTime, Integer, Text, and_, bindparam, case, cast, column, func, literal, or_, select, text, true, update, values
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,13 +87,45 @@ def _checked(document, source_id: int, crawl_target_id: int) -> Version:
     return document
 
 
+async def lock_documents(session: AsyncSession, documents: Sequence[ProcessedDocument]) -> None:
+    """Wait until no other transaction writes these pages or the same content, and keep others out.
+
+    Every writer takes the locks in the same order, all in one round trip. They end with
+    the transaction.
+    """
+    keys = sorted({key for document in documents for key in
+                   ("canonical:" + document.canonical_url, "content:" + document.content_hash)})
+    ordered = values(column("key", Text), column("position", Integer), name="lock_keys").data(
+        [(key, position) for position, key in enumerate(keys)])
+    await session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(ordered.c.key, 0)))
+        .select_from(ordered).order_by(ordered.c.position))
+
+
+def _content(document: Version) -> dict:
+    """The columns that come from the page itself, and not from who acquired it or when."""
+    return dict(
+        document_type=document.document_type,
+        title=document.title,
+        description=document.description,
+        body=document.body,
+        author=document.author,
+        content_hash=document.content_hash,
+        published_at=document.published_at,
+        # Preserve structured developer content in JSONB metadata.
+        metadata_={
+            **document.metadata_dict(),
+            "headings": list(document.headings),
+            "code_blocks": list(document.code_blocks),
+            "tags": list(document.tags),
+        },
+    )
+
+
 def _row(document: Version, source_id: int, crawl_target_id: int) -> dict:
-    # Preserve structured developer content in JSONB metadata.
+    content = _content(document)
     metadata = {
-        **document.metadata_dict(),
-        "headings": list(document.headings),
-        "code_blocks": list(document.code_blocks),
-        "tags": list(document.tags),
+        **content["metadata_"],
         "content_source_id": source_id,
         "acquisition_provenance": {
             f"{source_id}:{crawl_target_id}": {
@@ -106,18 +139,11 @@ def _row(document: Version, source_id: int, crawl_target_id: int) -> dict:
         },
     }
     observed_at = func.statement_timestamp()
-    return dict(
+    return content | dict(
         source_id=source_id,
         last_crawl_target_id=crawl_target_id,
         canonical_url=document.canonical_url,
-        document_type=document.document_type,
-        title=document.title,
-        description=document.description,
-        body=document.body,
-        author=document.author,
         metadata_=metadata,
-        content_hash=document.content_hash,
-        published_at=document.published_at,
         last_seen_at=observed_at,
         is_available=True,
         updated_at=observed_at,
@@ -260,11 +286,11 @@ def _add_versions():
     # The plain table, because a session treats the parameters of a mapped insert as rows.
     return insert(DocumentVersion.metadata.tables["document_version"]).from_select(
         ["document_id", "version_no", "fetched_at", "content_hash", "title", "description", "body",
-         "metadata", "extractor_version", "crawl_attempt_id"],
+         "metadata", "extractor_version", "crawl_attempt_id", "replayed"],
         select(Document.id, func.coalesce(newest.c.version_no, 0) + 1, written.c.fetched_at,
                Document.content_hash, Document.title, Document.description, Document.body,
                _content_metadata(Document.metadata_), literal(EXTRACTOR_VERSION),
-               bindparam("attempt_id", type_=BigInteger))
+               bindparam("attempt_id", type_=BigInteger), bindparam("replayed", type_=Boolean))
         .select_from(written)
         .join(Document, Document.id == written.c.document_id)
         .outerjoin(newest, true())
@@ -318,7 +344,8 @@ async def store_documents(
         if changed:
             document_ids, fetch_times = zip(*changed)
             await session.execute(_ADD_VERSIONS, {
-                "document_ids": document_ids, "fetch_times": fetch_times, "attempt_id": crawl_attempt_id})
+                "document_ids": document_ids, "fetch_times": fetch_times, "attempt_id": crawl_attempt_id,
+                "replayed": False})
         kept_rows = [row for url, row in rows.items() if url not in written]
         kept = {}
         if kept_rows:
@@ -332,6 +359,40 @@ async def store_documents(
             else:
                 raise RuntimeError("Database did not return a document ID")
     return results  # type: ignore[return-value]
+
+
+async def save_replayed(
+    session: AsyncSession, document: ProcessedDocument, *, fetched_at: datetime, crawl_attempt_id: int,
+) -> None:
+    """Give a stored page the text that today's parser reads from its original, as a new version.
+
+    The caller holds the locks of lock_documents() and has checked that the stored text
+    came from this original, which crawl_attempt_id downloaded at fetched_at.
+
+    Nobody saw the page again. So last_seen_at, the availability and who acquired the
+    page stay as they are. updated_at changes, because the text must be indexed again.
+    """
+    content = _content(Version.model_validate(document))
+    # Both are missing in documents from before they were recorded.
+    acquisition = [case((Document.metadata_.has_key(key), func.jsonb_build_object(key, Document.metadata_[key])),
+                        else_=cast({}, JSONB))
+                   for key in ("acquisition_provenance", "content_source_id")]
+    content["metadata_"] = cast(content["metadata_"], JSONB).op("||")(acquisition[0]).op("||")(acquisition[1])
+    # Not the start of the statement: an indexer may have held the row until now.
+    content["updated_at"] = func.greatest(
+        func.clock_timestamp(), Document.updated_at + text("interval '1 microsecond'"))
+    document_id = (await session.scalars(
+        update(Document).where(Document.canonical_url == document.canonical_url).values(content)
+        .returning(Document.id).execution_options(synchronize_session=False))).one()
+    await session.execute(_ADD_VERSIONS, {
+        "document_ids": [document_id], "fetch_times": [fetched_at], "attempt_id": crawl_attempt_id, "replayed": True})
+
+
+async def confirm_versions(session: AsyncSession, version_ids: Sequence[int]) -> None:
+    """Record that today's parser reads the same text from the originals of these versions."""
+    await session.execute(
+        update(DocumentVersion).where(DocumentVersion.id.in_(version_ids))
+        .values(confirmed_extractor_version=EXTRACTOR_VERSION).execution_options(synchronize_session=False))
 
 
 async def store_document(

@@ -271,27 +271,29 @@ def compare_versions(
     """Compare two versions. Without show_all, the closing says that noise is hidden.
 
     A new version without a number is what today's parser makes of an original. The old
-    text came from the same original, unless same_original is false.
+    text came from the same original, unless same_original is false. A version that a
+    replay saved always has the same original as the version before it.
     """
     note = ()
     doubt = "A difference may come from Drishti and not from the page."
-    replayed = new.version_no is None
-    if replayed and not same_original:
+    preview = new.version_no is None
+    replayed = new.replayed and new.version_no == old.version_no + 1
+    if preview and not same_original:
         note = ("Note: the saved text is from an earlier original. A difference may come from the page "
                 "or from how Drishti reads it.",)
-    elif replayed:
+    elif preview or replayed:
         note = ("Note: the original is the same. Every difference comes from how Drishti reads it.",)
-        if old.extractor_version == new.extractor_version:
+        if preview and new.extractor_version in _parsers(old):
             note += (f"The parser version is still {new.extractor_version}, so no difference was expected.",)
-    elif None in (old.extractor_version, new.extractor_version):
+    elif new.extractor_version is None or not _parsers(old):
         note = ("Note: Drishti does not know if it read both versions in the same way.", doubt)
-    elif old.extractor_version != new.extractor_version:
+    elif new.extractor_version not in _parsers(old):
         note = ("Note: the way Drishti reads pages changed between these two versions.", doubt)
 
     before, after = _text_of(old), _text_of(new)
     changes = compare_texts(before, after)
-    if replayed:
-        # A preview shows everything that would be saved.
+    if preview or replayed:
+        # The noise rules are about pages that change. Here it is the parser.
         changes = [replace(change, noise=()) for change in changes]
     noise = [change for change in changes if change.noise]
     closing = []
@@ -304,6 +306,11 @@ def compare_versions(
             and not any(change.kind in {"Heading", "Code"} for change in changes)):
         closing.append("Drishti also saved another list of headings or code blocks, but found no changed line for it.")
     return Comparison(changes, note, tuple(closing))
+
+
+def _parsers(version: DocumentVersion) -> set[int]:
+    """The parser versions that are known to give this text."""
+    return {number for number in (version.extractor_version, version.confirmed_extractor_version) if number is not None}
 
 
 def diff_text(
