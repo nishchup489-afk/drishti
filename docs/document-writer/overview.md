@@ -4,7 +4,7 @@ Area: crawler · Status: active
 
 ## Purpose
 
-Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. A record and, for a new file, its name are synced to disk before PostgreSQL points to it. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060). `document` holds the newest text of a page, and `document_version` holds every text it has had. `drishti versions` lists them (ADR-0061), and `drishti diff` shows what changed between two of them. `drishti changes` lists the pages that changed recently (ADR-0062). `drishti replay` reads the newest originals again and shows what today's parser would change, without saving it (ADR-0063). With `--apply`, it saves a new text if a newer parser is the only reason for it (ADR-0064).
+Persists extracted content and durable attempts. Unavailable pages retain document identity; index removal must coordinate vocabulary deltas. Original responses are kept in WARC files on local disk, and `drishti raw show` reads them back. A record and, for a new file, its name are synced to disk before PostgreSQL points to it. `drishti raw clean` deletes originals that a newer one replaced at least 30 days ago; those cannot be replayed (ADR-0060). `document` holds the newest text of a page, and `document_version` holds every text it has had. `drishti versions` lists them (ADR-0061), and `drishti diff` shows what changed between two of them. The indexer records in the table `change` which of these changes are real (ADR-0066). `drishti changes` lists the pages that changed recently (ADR-0062). `drishti replay` reads the newest originals again and shows what today's parser would change, without saving it (ADR-0063). With `--apply`, it saves a new text if a newer parser is the only reason for it (ADR-0064).
 
 Reviewed against `facd333` on 2026-11-02. “Active” means implementation exists, not that it is integrated into every caller or production-verified.
 
@@ -18,6 +18,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 - [`crawler/page_diff.py`](../../crawler/page_diff.py)
 - [`crawler/page_changes.py`](../../crawler/page_changes.py)
 - [`crawler/page_noise.py`](../../crawler/page_noise.py)
+- [`crawler/change_recorder.py`](../../crawler/change_recorder.py)
 - [`crawler/replay.py`](../../crawler/replay.py)
 - [`crawler/_worker_processes.py`](../../crawler/_worker_processes.py)
 - [`crawler/src/crawler/writer`](../../../crawler/src/crawler/writer)
@@ -41,6 +42,7 @@ Reviewed against `facd333` on 2026-11-02. “Active” means implementation exis
 | [ADR-0062](ADR-0062-show-changes-and-hide-only-certain-noise.md) | decision | Show changes between versions line by line and hide only what is certainly noise | accepted |
 | [ADR-0063](ADR-0063-preview-what-todays-parser-would-change.md) | decision | Preview what today's parser would change by reading saved originals again | accepted |
 | [ADR-0064](ADR-0064-save-replayed-text-only-for-parser-changes.md) | decision | Save the result of a replay only if a newer parser is the only reason for it | accepted |
+| [ADR-0066](ADR-0066-one-row-for-each-change.md) | decision | Keep one row for each change of a page, written by the indexer | accepted |
 | [EXP-0014](EXP-0014-noise-rules-on-real-pages.md) | experiment | Whether the noise rules hide only noise on real pages | done |
 | [INC-0037](INC-0037-thin-pages-and-competing-sources-replaced-content.md) | incident | Thin pages and competing sources replaced richer content and ownership | resolved |
 
@@ -85,6 +87,13 @@ The identified decisions for this feature are indexed above. Record new decision
 - Hide a line that occurs more than once only if the lines above it show that it is the same one (EXP-0014).
 - Hide a count only if it did not go down and is not round in both versions.
 - Keep the limit on pairs of equal lines in a comparison, or measure a page with thousands of equal lines.
+- Raise `NOISE_RULES_VERSION` when the same two texts would get another kind or size. (ADR-0066).
+- Only a change of the kind `real` may affect when a page is crawled again.
+- Record changes in the indexer, and never in a crawler.
+- Do not wait for a locked page or crawl target while recording. Skip it.
+- Do not save a bookmark for the recorder. Missing rows are found with a query.
+- Do not change `detected_at` when a row is computed again.
+- `drishti changes` must compare a pair that has no current row itself.
 - Compare versions for a list with `compare_versions`, and do not copy its logic (ADR-0062).
 - Bound every search through saved versions, and say in the output where it stopped.
 - Print a command with a URL in it only if no shell can run a part of the URL.

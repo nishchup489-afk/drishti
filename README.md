@@ -231,7 +231,7 @@ Commands:
 | `crawler.main bootstrap` | Both of the above |
 | `crawler.worker.runner --forever` | Run a crawl worker |
 | `crawler.worker.runner --balanced` | Run crawl workers with a [mode](#modes) |
-| `indexer.worker.runner --forever` | Run an indexing worker |
+| `indexer.worker.runner --forever` | Run an indexing worker. It also records which pages [really changed](#list-the-pages-that-changed) |
 | `poetry run drishti monitor` | Watch the crawl from a read-only terminal dashboard |
 | `poetry run drishti versions <url>` | List the [saved versions](#list-the-versions-of-a-page) of a page's text |
 | `poetry run drishti changes` | List the [pages that changed](#list-the-pages-that-changed) recently |
@@ -259,7 +259,7 @@ The list shows the number, date and title of each version. It also says whether 
 
 ### List the pages that changed
 
-`drishti changes` compares the saved versions of all pages and lists the newest changes first:
+While the indexer runs, it compares each new version with the one before it and records if the page really changed. `drishti changes` lists the newest changes first. It also works without the indexer, but takes longer:
 
 ```text
 > poetry run drishti changes
@@ -273,7 +273,7 @@ Compared 2 pairs of neighbouring versions.
 All saved versions were checked.
 ```
 
-Run the second line in the repository folder to see a change. The list stops after 20 changes. `--limit 100` lists more and looks further back. If older versions were not checked, the last line says so. `--all` also lists pages with only small changes, so you can check what was hidden. Texts from before Drishti kept versions are skipped and counted.
+Run the second line in the repository folder to see a change. The list stops after 20 changes. `--limit 100` lists more and looks further back. If older versions were not checked, the last line says so. `--all` also lists pages with only small changes, so you can check what was hidden. Texts from before Drishti kept versions are skipped and counted. [ADR-0066](docs/document-writer/ADR-0066-one-row-for-each-change.md) has the details of the `change` table.
 
 ### Show what changed on a page
 
@@ -413,7 +413,7 @@ At startup each process logs a `RUN CONFIG` line with the resolved values and wa
 1. Stop all crawlers and indexers.
 2. Back up the database.
 3. Get the new code, then run `poetry install` and `poetry run alembic upgrade head`.
-4. Start the crawlers and indexers again.
+4. Start the crawlers and indexers again. The indexer then compares all versions that exist already.
 
 The text of every stored page becomes its version 1. Pages crawled before the upgrade have no saved original until their next full download, so `drishti raw show` and `drishti replay` cannot read them yet.
 
