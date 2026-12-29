@@ -67,14 +67,14 @@ def replay_all(site, replay_command):
 @pytest.fixture
 def parser_change(monkeypatch):
     """Make today's parser differ from the one that crawled the pages."""
-    def change(function="extract_main_content", edit=None, **values):
+    def change(function="extract_main_content", edit=None, patch=monkeypatch, **values):
         real = getattr(page_parser, function)
 
         def changed(*args, **kwargs):
             extracted = real(*args, **kwargs)
             return replace(extracted, **(edit(extracted) if edit else values))
 
-        monkeypatch.setattr(page_parser, function, changed)
+        patch.setattr(page_parser, function, changed)
 
     return change
 
@@ -266,14 +266,41 @@ async def test_page_without_text_stays_without(site, replay_command, replay_all,
     await fails(replay_command, site.url, reason)
 
 
+async def crawl_unread(site, parser_change, monkeypatch, *hops):
+    """Crawl while the parser finds no text, as after a new layout of the page."""
+    with monkeypatch.context() as patch:
+        parser_change(body="", headings=(), code_blocks=(), patch=patch)
+        await site.crawl(*hops)
+
+
+async def test_text_that_the_newest_visit_did_not_find(site, replay_command, replay_all, parser_change, monkeypatch):
+    await site.crawl(ok())
+    await crawl_unread(site, parser_change, monkeypatch, ok(page(build="new layout")))
+    assert SAME in await one(replay_command, site.url)
+    counts, _ = await replay_all()
+    assert (counts["same text"], counts["would change"]) == (1, 0)
+
+
+async def test_other_text_that_the_newest_visit_did_not_find(site, replay_command, replay_all, parser_change, monkeypatch):
+    await site.crawl(ok(page("The first text.")))
+    await crawl_unread(site, parser_change, monkeypatch, ok(page("The second text.")))
+    output = await one(replay_command, site.url)
+    assert "\n- The first text.\n+ The second text.\n" in output
+    assert "Note: the saved text is from an earlier original. A difference may come from the page" in output
+    assert "original is the same" not in output and "no difference was expected" not in output
+    assert "\nThis page would change: the saved text is from an earlier original." in output
+    _, output = await replay_all()
+    assert f"Would change:\n  {site.url} (the saved text is from an earlier original)\n" in output
+
+
 async def test_text_in_a_page_that_had_none(site, replay_command, replay_all, parser_change):
     await site.crawl(ok(page("")))
     parser_change(body="Python \N{ROCKET}")
     output = await one(replay_command, site.url)
-    assert "This page would change: had no text." in output
+    assert "This page would change: has no saved text." in output
     assert "reads 8 characters of text with the title: Generators" in output
     counts, output = await replay_all()
-    assert counts["would change"] == 1 and f"  {site.url} (had no text)\n" in output
+    assert counts["would change"] == 1 and f"  {site.url} (has no saved text)\n" in output
 
 
 async def test_every_reason_is_counted_and_a_bad_page_stops_nothing(site, replay_command, replay_all, monkeypatch):

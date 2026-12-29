@@ -81,7 +81,7 @@ The identified decisions for this feature are indexed above. Record new decision
 - Keep the limit on pairs of equal lines in a comparison, or measure a page with thousands of equal lines.
 - Do not download anything during a replay (ADR-0063).
 - Send a replayed page through `parse_resource` and `process`, like a downloaded one. Do not copy their logic.
-- Decide if a replayed page would change with `content_hash`, like the writer, and not with the noise rules.
+- Decide if a replayed page would change with `content_hash`, like the writer, and not with the noise rules. Compare new cases with the real writer in `test_replay_and_writer.py`.
 - Count every page that a replay did not compare, with its reason.
 - Do not hold a transaction open while a replay parses.
 - Take the headers for a replay from the newest 200 visit with this body, not from the visit that stored it.

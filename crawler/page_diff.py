@@ -265,15 +265,21 @@ class Comparison:
     closing: tuple[str, ...]
 
 
-def compare_versions(old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> Comparison:
+def compare_versions(
+    old: DocumentVersion, new: DocumentVersion, *, show_all: bool, same_original: bool = True,
+) -> Comparison:
     """Compare two versions. Without show_all, the closing says that noise is hidden.
 
-    A new version without a number is what today's parser makes of the same original.
+    A new version without a number is what today's parser makes of an original. The old
+    text came from the same original, unless same_original is false.
     """
     note = ()
     doubt = "A difference may come from Drishti and not from the page."
     replayed = new.version_no is None
-    if replayed:
+    if replayed and not same_original:
+        note = ("Note: the saved text is from an earlier original. A difference may come from the page "
+                "or from how Drishti reads it.",)
+    elif replayed:
         note = ("Note: the original is the same. Every difference comes from how Drishti reads it.",)
         if old.extractor_version == new.extractor_version:
             note += (f"The parser version is still {new.extractor_version}, so no difference was expected.",)
@@ -285,7 +291,7 @@ def compare_versions(old: DocumentVersion, new: DocumentVersion, *, show_all: bo
     before, after = _text_of(old), _text_of(new)
     changes = compare_texts(before, after)
     if replayed:
-        # The noise rules are about pages that change. Here the page is the same.
+        # A preview shows everything that would be saved.
         changes = [replace(change, noise=()) for change in changes]
     noise = [change for change in changes if change.noise]
     closing = []
@@ -300,9 +306,11 @@ def compare_versions(old: DocumentVersion, new: DocumentVersion, *, show_all: bo
     return Comparison(changes, note, tuple(closing))
 
 
-def diff_text(canonical_url: str, old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> str:
+def diff_text(
+    canonical_url: str, old: DocumentVersion, new: DocumentVersion, *, show_all: bool, same_original: bool = True,
+) -> str:
     """Write what changed between two versions as plain text. Noise is shown only with show_all."""
-    comparison = compare_versions(old, new, show_all=show_all)
+    comparison = compare_versions(old, new, show_all=show_all, same_original=same_original)
     lines = [f"URL:  {canonical_url}", *(f"{name} {version_name(version)} {utc_text(version.fetched_at)}"
                                          for name, version in (("From:", old), ("To:  ", new)))]
     if comparison.note:

@@ -30,6 +30,9 @@ After this change, `poetry run drishti replay <url>` reads the saved original of
 - Decision: compare with `document.content_hash`.
   Rationale: the writer adds a version under the same condition.
   Date/Author: 2026-12-28.
+- Decision: compare with the saved text also if the newest visit found no text, and prove the comparison against the real writer.
+  Rationale: a review found that such pages counted as changes. The test with the writer found two more cases.
+  Date/Author: 2026-12-28.
 - Decision: show every difference and do not use the noise rules.
   Rationale: the page is the same, so even a changed date line comes from the parser.
   Date/Author: 2026-12-28.

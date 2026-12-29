@@ -34,9 +34,10 @@ class DiffView:
     old: DocumentVersion
     new: DocumentVersion
     show_all: bool
+    same_original: bool = True
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        comparison = compare_versions(self.old, self.new, show_all=self.show_all)
+        comparison = compare_versions(self.old, self.new, show_all=self.show_all, same_original=self.same_original)
         real = [change for change in comparison.changes if not change.noise]
         small = len(comparison.changes) - len(real)
 
