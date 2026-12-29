@@ -89,6 +89,13 @@ async def read_only_session():
         yield session
 
 
+@asynccontextmanager
+async def _saving_session():
+    # It may have to wait for crawlers that save the same pages.
+    async with asyncio.timeout(60), SessionFactory() as session, session.begin():
+        yield session
+
+
 async def load_snapshot(source_id: int | None) -> Snapshot:
     now = datetime.now(timezone.utc)
     async with read_only_session() as session:
@@ -351,20 +358,21 @@ async def _load_changes(limit: int, *, show_all: bool) -> PageChanges:
         await engine.dispose()
 
 
-async def _replay_one(normalized_url: str) -> Result:
+async def _replay_one(normalized_url: str, *, apply: bool) -> Result:
     engine.echo = False
     try:
-        return await replay_one(read_only_session, WARC_DIRECTORY, normalized_url)
+        return await replay_one(
+            read_only_session, WARC_DIRECTORY, normalized_url, save_session=_saving_session if apply else None)
     finally:
         await engine.dispose()
 
 
-async def _replay_all(cores: int) -> Summary:
+async def _replay_all(cores: int, *, apply: bool) -> Summary:
     engine.echo = False
     try:
         async with read_only_session() as session:
             totals = await count_pages(session)
-        summary = Summary(totals)
+        summary = Summary(totals, apply=apply)
         # Shown only in a terminal, and removed at the end.
         with Progress(
             TextColumn("Reading pages"), BarColumn(), TextColumn("{task.completed:,} of {task.total:,} pages"),
@@ -372,7 +380,9 @@ async def _replay_all(cores: int) -> Summary:
             console=Console(stderr=True), transient=True, disable=not sys.stderr.isatty(),
         ) as progress:
             task = progress.add_task("", total=totals.pages)
-            async for results in replay_all(read_only_session, WARC_DIRECTORY, cores=max(1, min(cores, totals.pages))):
+            async for results in replay_all(
+                    read_only_session, WARC_DIRECTORY, cores=max(1, min(cores, totals.pages)),
+                    save_session=_saving_session if apply else None):
                 for result in results: summary.add(result)
                 progress.advance(task)
         return summary
@@ -523,11 +533,14 @@ def replay(
     cores: Annotated[int | None, typer.Option(help=(
         "Processor cores to use for all pages. Without this option, half of the available ones, "
         f"but at most {_MAX_DEFAULT_CORES}. A single page always uses one."))] = None,
+    apply: Annotated[bool, typer.Option("--apply", help=(
+        "Really save the new texts, each as a new version. Without this, nothing is saved."))] = False,
 ) -> None:
-    """Preview what today's parser would change in the saved text of pages.
+    """Preview what today's parser would change in the saved text of pages, or save it.
 
     Reads the newest saved original of each page again, without downloading anything.
-    Only web pages are read, not feeds, sitemaps or API answers. Nothing is saved.
+    Only web pages are read, not feeds, sitemaps or API answers.
+    A new text is saved only if a newer parser is the only reason for it.
     """
     available = min(os.process_cpu_count() or 1, MAX_PROCESSES)
     if cores is None:
@@ -535,39 +548,49 @@ def replay(
     elif not 1 <= cores <= available:
         raise typer.BadParameter(
             f"{cores} is not possible. Use a number from 1 to {available}, the available cores.", param_hint="--cores")
+    again = "What was saved so far stays, and another run saves the rest. " if apply else ""
     try:
         if url is None:
-            summary = asyncio.run(_replay_all(cores), loop_factory=_LOOP_FACTORY)
-            _print_text(f"{summary.text()}\n\nThis was a preview. Nothing was saved.")
+            _print_text(asyncio.run(_replay_all(cores, apply=apply), loop_factory=_LOOP_FACTORY).text())
             return
-        result = asyncio.run(_replay_one(_normalized(url)), loop_factory=_LOOP_FACTORY)
+        result = asyncio.run(_replay_one(_normalized(url), apply=apply), loop_factory=_LOOP_FACTORY)
     except (NoVersions, CannotReplay) as error:
         raise _fail(str(error)) from None
     except BrokenProcessPool:
         raise _fail("A process that reads pages ended unexpectedly, perhaps because the memory was full. "
-                    "Not all pages were read. Try again with a smaller number for --cores") from None
+                    f"Not all pages were read. {again}Try again with a smaller number for --cores") from None
     except QUERY_ERRORS as error:
-        raise _fail(database_error(error)) from None
-    _print_result(result)
+        raise _fail(f"{again}{database_error(error)}") from None
+    _print_result(result, apply=apply)
 
 
-def _print_result(result: Result) -> None:
+def _print_result(result: Result, *, apply: bool) -> None:
     date = utc_text(result.visited_at)
     reason = f": {short(result.reason)}" if result.reason else ""
     if result.outcome is Outcome.SAME:
-        _print_text(f"URL: {result.url}\n\nNothing would change. Today's parser reads the same text "
-                    f"from the original of {date}.")
+        _print_text(f"URL: {result.url}\n\nNothing {'changed' if apply else 'would change'}. Today's parser reads "
+                    f"the same text from the original of {date}.")
     elif result.new is None:
         raise _fail(terminal_text(f"Cannot compare {result.url}, original of {date}. "
                                   f"{result.outcome.value.capitalize()}{reason}".encode()))
     elif result.old is None:
         title = " ".join(result.new.title.split())
-        _print_text(f"URL: {result.url}\n\nThis page would change{reason}. From the original of {date}, today's "
+        _print_text(f"URL: {result.url}\n\n{'' if apply else f'This page would change{reason}. '}From the original of {date}, today's "
                     f"parser reads {len(result.new.body or ''):,} characters of text with the title: {title}")
     else:
         _print_diff(result.url, result.old, result.new, show_all=False, same_original=result.same_original)
-        _print_text(f"\nThis page would change{reason}.")
-    _print_text("This was a preview. Nothing was saved.")
+        _print_text("" if apply else f"\nThis page would change{reason}.")
+    if not apply:
+        _print_text((f"--apply would not save it: {result.not_saved}.\n" if result.not_saved else "")
+                    + "This was a preview. Nothing was saved.")
+    elif result.not_saved:
+        raise _fail(f"The new text was not saved: {result.not_saved}")
+    elif result.outcome is Outcome.CHANGED:
+        _print_text("Saved as a new version. The older versions are kept.")
+    elif result.saved:
+        _print_text("Noted that this parser version reads the same text.")
+    else:
+        _print_text("Nothing had to be saved.")
 
 
 def _size(count: int) -> str:

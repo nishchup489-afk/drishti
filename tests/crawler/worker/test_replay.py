@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import pytest
 import typer.testing
-from sqlalchemy import delete, func, select, text, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 
@@ -30,6 +30,7 @@ from tests.raw_site import NOT_MODIFIED, ok, page
 
 SAME = "Nothing would change. Today's parser reads the same text from the original of "
 PREVIEW = "This was a preview. Nothing was saved."
+STILL = f"the text differs although the parser version is still {EXTRACTOR_VERSION}"
 FEED = (b"<rss><channel><item><link>https://example.com/docs/entry</link><title>Entry</title>"
         b"<description>A summary about Python generators.</description></item></channel></rss>")
 NOINDEX = {"Content-Type": "text/html", "X-Robots-Tag": "noindex"}
@@ -169,11 +170,12 @@ async def test_text_that_today_s_parser_reads_differently(site, replay_command, 
         "Note: the original is the same. Every difference comes from how Drishti reads it.",
         f"The parser version is still {EXTRACTOR_VERSION}, so no difference was expected."]
     assert "\n- A Python generator yields one value" in change and "\n+ A Python generator yields two values" in change
-    assert end == "This page would change."
+    assert end == f"This page would change.\n--apply would not save it: {STILL}."
 
     counts, output = await replay_all()
     assert (counts["same text"], counts["would change"]) == (0, 1)
     assert f"\n\nWould change:\n  {site.url}\n" in output
+    assert f"New text that --apply would not save: 1\n        1  {STILL}\n" in output
     # Nothing in the output depends on the time or on an earlier run.
     assert await replay_all() == (counts, output)
 
@@ -184,6 +186,7 @@ async def test_no_doubt_about_a_new_parser_version(site, replay_command, parser_
     monkeypatch.setattr(replay_module, "EXTRACTOR_VERSION", EXTRACTOR_VERSION + 1)
     output = await one(replay_command, site.url)
     assert "comes from how Drishti reads it.\n\n" in output and "still" not in output
+    assert output.endswith("\nThis page would change.")
 
 
 async def test_title_alone_is_a_change(site, replay_command, replay_all, parser_change):
@@ -207,7 +210,7 @@ async def test_change_that_is_in_no_line(site, replay_command, replay_all, parse
     parser_change(headings=("Hidden",))
     output = await one(replay_command, site.url)
     assert "No changed lines.\nDrishti also saved another list of headings" in output
-    assert output.endswith("\nThis page would change.")
+    assert "\nThis page would change.\n" in output
     assert (await replay_all())[0]["would change"] == 1
 
 
@@ -221,7 +224,9 @@ async def test_another_canonical_url_is_a_change(site, replay_command, replay_al
     await site.crawl(ok())
     parser_change("extract_metadata", canonical_url_hint=f"{site.url}-new")
     output = await one(replay_command, site.url)
-    assert "No changed lines." in output and output.endswith(f"This page would change: would be saved as {site.url}-new.")
+    assert "No changed lines." in output and output.endswith(
+        f"This page would change: would be saved as {site.url}-new.\n"
+        "--apply would not save it: its canonical URL is another one now.")
     counts, output = await replay_all()
     assert counts["would change"] == 1 and "Could not be replayed: 0" in output
 
@@ -423,15 +428,6 @@ async def test_database_error(site, replay_command, monkeypatch):
         assert result.exit_code == 1 and result.stderr.startswith("Error: Database read failed")
 
 
-async def rows(site):
-    """Every row of every table."""
-    async with site.factory() as session:
-        tables = (await session.scalars(text(
-            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"))).all()
-        return {table: sorted((await session.scalars(text(f'SELECT to_jsonb(t)::text FROM "{table}" t'))).all())
-                for table in tables}
-
-
 _connections: list | None = None
 
 
@@ -449,7 +445,7 @@ async def test_no_network_and_nothing_is_written(site, replay_command, parser_ch
     await crawl_other(site, ok(page("Another.")))
     parser_change(edit=lambda old: {"body": f"{old.body} More."})
     files = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in site.directory.iterdir()}
-    before = await rows(site)
+    before = await site.rows()
     assert {"document", "document_version", "crawl_target", "crawl_attempt", "crawl_event"} <= set(before)
 
     global _connections
@@ -464,7 +460,7 @@ async def test_no_network_and_nothing_is_written(site, replay_command, parser_ch
     assert seen and {arguments[0] if event == "socket.getaddrinfo" else arguments[1][0]
                      for event, arguments in seen} <= local
 
-    assert await rows(site) == before
+    assert await site.rows() == before
     assert {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in site.directory.iterdir()} == files
 
 
@@ -581,8 +577,8 @@ async def test_view_in_a_terminal(site, raw_command, monkeypatch, parser_change)
     rows = re.sub(r"\x1b\[[\d;]*m", "", output).splitlines()
     assert rows[:2] == ["Generators", site.url] and rows[2].startswith("From version 1, ")
     assert rows[3].startswith("To   today's parser, original of ") and rows[4].startswith("1 change  +1 -1 lines")
-    assert rows[-5:] == [r"  - Python text number 1 \U0001f680.", r"  + Python text number 2 \U0001f680.",
-                         "", "This page would change.", PREVIEW]
+    assert rows[-6:] == [r"  - Python text number 1 \U0001f680.", r"  + Python text number 2 \U0001f680.",
+                         "", "This page would change.", f"--apply would not save it: {STILL}.", PREVIEW]
     assert "Pages read again: 1\n" in (await shown()).replace("\r", "")
     errors.flush()
     assert b"Reading pages" in errors.buffer.getvalue() and b" of 1 pages" in errors.buffer.getvalue()

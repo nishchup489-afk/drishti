@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 import typer.testing
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -95,6 +95,14 @@ class Site:
     async def documents(self):
         async with self.factory() as session:
             return await session.scalar(select(func.count(Document.id)).where(Document.source_id == self.source_id))
+
+    async def rows(self):
+        """Every row of every table."""
+        async with self.factory() as session:
+            tables = (await session.scalars(text(
+                "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"))).all()
+            return {table: sorted((await session.scalars(text(f'SELECT to_jsonb(t)::text FROM "{table}" t'))).all())
+                    for table in tables}
 
     def record(self, attempt):
         """Follow a stored pointer. warcio raises on a wrong digest."""

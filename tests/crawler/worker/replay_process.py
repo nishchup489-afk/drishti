@@ -1,4 +1,4 @@
-"""`drishti replay` as a program of its own, for test_replay_cores.py.
+"""`drishti replay` as a program of its own, for tests/replay_program.py.
 
 Its worker processes run this file too, so they get the same parser. Every process
 leaves a file in REPLAY_NOTES when it starts, and one when it begins to read a page.
@@ -12,6 +12,7 @@ from pathlib import Path
 
 NOTES = Path(os.environ["REPLAY_NOTES"])
 # "ctrl-c" or "die", then the kind of note and the number of them that it waits for.
+# The test itself leaves the note "go-1".
 ACTION, WAIT_FOR, COUNT = (os.environ["REPLAY_ACTION"] or "::0").split(":")
 (NOTES / f"process-{'main' if __name__ == '__main__' else 'worker'}-{os.getpid()}").touch()
 
@@ -33,7 +34,8 @@ page_parser.extract_main_content = noted_extract
 
 
 def act():
-    while len(list(NOTES.glob(f"{WAIT_FOR}-*"))) < int(COUNT): time.sleep(0.02)
+    folder = Path(os.environ["REPLAY_GO"]) if WAIT_FOR == "go" else NOTES
+    while len(list(folder.glob(f"{WAIT_FOR}-*"))) < int(COUNT): time.sleep(0.02)
     (NOTES / "acted").touch()
     if ACTION == "die":
         os._exit(9)

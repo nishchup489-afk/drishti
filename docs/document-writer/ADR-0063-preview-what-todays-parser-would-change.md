@@ -32,7 +32,7 @@ Drishti keeps the original answer of every parsed page (ADR-0060). When the pars
 
 ## Decision
 
-`drishti replay <url>` shows the difference for one page. `drishti replay` reads every page and prints a summary. Saving the result with `--apply` is **planned**, and so is an `extractor_version` column on `document`.
+`drishti replay <url>` shows the difference for one page. `drishti replay` reads every page and prints a summary. `--apply` saves the result (ADR-0064). Without it, everything below is read-only.
 
 ### What is read
 
@@ -109,11 +109,11 @@ The preview is only useful if zero means zero. So it uses the crawler's own func
   - One page that makes a process crash stops the whole replay, and the error does not name it.
   - A page with around 1,000 nested tags is at the limit of what the parser can read. There, it can be read with some numbers of cores and rejected with others.
   - Each process also loads the code of the command itself, because Windows starts Python processes like that. This takes about 3 seconds and 90 MB.
-- What now depends on this decision: `--apply` (rest of 1.3).
+- What now depends on this decision: `--apply` (ADR-0064).
 
 ## Invariants
 
-- The command makes no network request and writes nothing to the database or to the raw files.
+- The command makes no network request and, without `--apply`, writes nothing to the database. It never changes the raw files.
 - Every address with an original is in exactly one count, or in two if it brought another page before.
 - A page that was not compared is never counted as "same".
 - The output does not depend on the number of cores.

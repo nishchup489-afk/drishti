@@ -1,4 +1,4 @@
-"""The migration that adds document_version copies existing documents (PostgreSQL).
+"""The migrations of document_version keep the texts that exist (PostgreSQL).
 
 Needs TEST_DATABASE_URL. The test makes and drops its own database on that server,
 because it migrates down.
@@ -16,6 +16,7 @@ from alembic.config import Config
 from sqlalchemy import insert, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.orm import defer
 from sqlalchemy.pool import NullPool
 
 from crawler.processing import ProcessedDocument
@@ -23,7 +24,7 @@ from crawler.writer.documents import store_document
 from db.models import CrawlAttempt, CrawlTarget, Document, Source
 from db.models.document_version import DocumentVersion
 
-BEFORE, REVISION = "b7d2c9e41f06", "c5e8a13b7d24"
+BEFORE, REVISION, REPLAYED = "b7d2c9e41f06", "c5e8a13b7d24", "d3f6b8c02e95"
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 UPDATED = START + timedelta(days=100)
 LOOP_FACTORY = asyncio.SelectorEventLoop if sys.platform == "win32" else None
@@ -121,6 +122,8 @@ async def versions(session):
         select(Document.title, DocumentVersion, CrawlAttempt.started_at)
         .join(DocumentVersion, DocumentVersion.document_id == Document.id)
         .outerjoin(CrawlAttempt, CrawlAttempt.id == DocumentVersion.crawl_attempt_id)
+        # These came with a later migration.
+        .options(defer(DocumentVersion.replayed), defer(DocumentVersion.confirmed_extractor_version))
         .order_by(Document.id, DocumentVersion.version_no))
     return {name: (version, started_at) for name, version, started_at in rows}
 
@@ -157,6 +160,23 @@ def test_existing_documents_become_version_1_and_the_migration_runs_both_ways(da
     # The crawler goes on from the copied version.
     assert database(lambda session: revisit(session, "now")) == [1]
     assert database(lambda session: revisit(session, "next")) == [1, 2]
+
+
+def test_existing_versions_are_no_replays_and_the_migration_runs_both_ways(database, alembic):
+    async def stored(session):
+        return (await session.execute(text("SELECT * FROM document_version ORDER BY id"))).mappings().all()
+
+    command.upgrade(alembic, BEFORE)
+    database(fill)
+    command.upgrade(alembic, REVISION)
+    before = database(stored)
+    assert len(before) == len(HISTORIES)
+    for _ in range(2):
+        command.upgrade(alembic, REPLAYED)
+        assert database(stored) == [
+            {**row, "replayed": False, "confirmed_extractor_version": None} for row in before]
+        command.downgrade(alembic, REVISION)
+        assert database(stored) == before
 
 
 def test_migration_of_an_empty_database(database, alembic):

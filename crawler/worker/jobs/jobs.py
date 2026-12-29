@@ -86,11 +86,11 @@ def _resource_fetcher(kind: str) -> HTTPXHopFetcher:
 
 
 
-async def retry_deadlocked_finalization(
-    operation: Callable[[], Awaitable[JobResult]],
+async def retry_deadlocked_finalization[Result](
+    operation: Callable[[], Awaitable[Result]],
     *,
     max_attempts: int = 4,
-) -> JobResult:
+) -> Result:
     if max_attempts < 1:
         raise ValueError("max_attempts must be positive")
 

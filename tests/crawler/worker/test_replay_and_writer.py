@@ -1,4 +1,4 @@
-"""The preview of `drishti replay` against what the real writer would save (PostgreSQL).
+"""`drishti replay`, with and without --apply, against what the real writer would save (PostgreSQL).
 
 Needs TEST_DATABASE_URL: a migrated, dedicated database with "test" in its name.
 """
@@ -6,7 +6,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from crawler import replay as replay_module
 from crawler.frontier.repository import enqueue_targets
@@ -14,6 +14,7 @@ from crawler.parser import parser as page_parser
 from crawler.replay import Outcome, replay_all
 from crawler.writer.documents import store_documents
 from db.models.document_version import DocumentVersion
+from db.models.documents import Document
 from db.schemas.crawler_frontier import CrawlTargetCreate
 from tests.http_doubles import one_hop_response
 from tests.raw_site import NOT_MODIFIED, ok, page
@@ -197,3 +198,69 @@ async def test_preview_says_what_the_writer_would_save(site, monkeypatch, histor
             assert Outcome.CHANGED not in outcomes
         else:
             assert outcomes.count(Outcome.CHANGED) == added, results
+
+
+def text_of(document):
+    """What a document says, without who brought it and when."""
+    metadata = {key: value for key, value in document.metadata_.items()
+                if key not in ("acquisition_provenance", "content_source_id")}
+    return (document.document_type, document.title, document.description, document.body, document.author,
+            document.published_at, document.content_hash, metadata)
+
+
+@pytest.mark.parametrize("today", PARSERS)
+@pytest.mark.parametrize("history", HISTORIES, ids=lambda history: history.__name__)
+async def test_apply_saves_what_the_writer_would_save(site, monkeypatch, history, today):
+    pages = Pages(site)
+    await history(pages)
+    async with site.factory.begin() as session:
+        await session.execute(update(DocumentVersion).values(extractor_version=0))
+    replayed, read = {}, replay_module._read_again
+
+    def noted(directory, stored):
+        replayed[stored.target_id] = read(directory, stored)
+        return replayed[stored.target_id]
+
+    async def stored(session):
+        return {document.canonical_url: document for document in await session.scalars(
+            select(Document).where(Document.source_id == site.source_id).execution_options(populate_existing=True))}
+
+    monkeypatch.setattr(replay_module, "_read_again", noted)
+    with PARSERS[today](pages):
+        async for _ in replay_all(site.factory, site.directory, cores=1): pass
+        # What the writer would save for each address
+        expected = {}
+        for target_id, processed in replayed.items():
+            async with site.factory() as session:
+                if processed.documents:
+                    await store_documents(session, processed.documents, source_id=site.source_id, crawl_target_id=target_id)
+                expected[target_id] = {url: text_of(document) for url, document in (await stored(session)).items()}
+                await session.rollback()
+        async with site.factory() as session: before = await stored(session)
+        rows = await site.rows()
+
+        lists = [results async for results in replay_all(
+            site.factory, site.directory, cores=1, save_session=site.factory.begin)]
+        async with site.factory() as session: after = await stored(session)
+        rows_after = await site.rows()
+        again = [result async for results in replay_all(
+            site.factory, site.directory, cores=1, save_session=site.factory.begin) for result in results]
+
+    # A second run finds nothing to do.
+    assert await site.rows() == rows_after and not any(result.saved for result in again)
+    changed = set()
+    for target_id, results in zip(sorted(replayed), lists, strict=True):
+        for result in results:
+            assert result.saved == result.to_save
+            if result.outcome is Outcome.CHANGED: assert result.saved != bool(result.not_saved)
+            if result.outcome is Outcome.CHANGED and result.saved:
+                assert text_of(after[result.url]) == expected[target_id][result.url]
+                changed.add(result.url)
+    assert set(after) == set(before)
+    for url, document in after.items():
+        assert (document.updated_at > before[url].updated_at) == (url in changed)
+        assert url in changed or text_of(document) == text_of(before[url])
+        for name in ("last_seen_at", "is_available", "unavailable_at", "last_crawl_target_id", "source_id"):
+            assert getattr(document, name) == getattr(before[url], name)
+    assert len(rows_after["document_version"]) == len(rows["document_version"]) + len(changed)
+    assert {table for table in rows if rows[table] != rows_after[table]} <= {"document", "document_version"}
