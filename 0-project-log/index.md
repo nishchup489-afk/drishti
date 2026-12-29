@@ -32,6 +32,7 @@ to refresh this index as Markdown pages change.
 - [Execution plan: list every version of a page's text](M1/1.4/execplan-page-versions.md)
 - [History 1.4 — Page versions](M1/1.4/page-versions.md)
 - [History 1.5 — Show what changed on a page](M1/1.5/show-page-changes.md)
+- [History — Release 0.2.0](M1/release-0.2.0.md)
 - [Standalone crawl monitor — first run](standalone-crawl-monitor.md)
 
 ## Documentation
