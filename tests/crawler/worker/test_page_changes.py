@@ -14,7 +14,8 @@ import typer.testing
 from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import OperationalError
 
-from crawler import monitor, page_changes
+from crawler import change_recorder, monitor, page_changes
+from crawler.change_recorder import record_changes
 from crawler.frontier.repository import enqueue_targets
 from db.models.document_version import DocumentVersion
 from db.models.documents import Document
@@ -48,10 +49,14 @@ def run(pages):
     return run
 
 
-@pytest.fixture
-def listed(run):
-    """Run the command and return the listed changes and the lines below them."""
+@pytest.fixture(params=[False, True], ids=["not recorded", "recorded"])
+def listed(pages, run, request):
+    """Run the command and return the listed changes and the lines below them.
+
+    The output must be the same if the indexer has recorded the changes before.
+    """
     async def listed(*options):
+        if request.param: await record_changes(pages.factory)
         result = await run(*options)
         assert result.exit_code == 0, result.output
         *entries, bottom = result.stdout.strip().split("\n\n")
@@ -300,6 +305,25 @@ async def test_no_transaction_is_open_during_a_comparison(pages, listed, monkeyp
     assert seen == [0]
 
 
+async def test_only_what_is_listed_or_not_recorded_is_compared(pages, run, monkeypatch):
+    await crawl(pages, dated(3), dated(4), dated(5), dated(6, "Other words."))
+    await record_changes(pages.factory)
+    await crawl(pages, dated(7, "Other words."), dated(8, "New words."))
+    real, compared = page_changes.compare_versions, []
+    monkeypatch.setattr(page_changes, "compare_versions", lambda old, new, **options: (
+        compared.append(new.version_no), real(old, new, **options))[1])
+    before = (await run()).stdout
+    assert compared == [6, 5, 4] and "2 changes" not in before
+    assert "3 pairs had only small changes: last updated date (3)." in before
+    await record_changes(pages.factory)
+    compared.clear()
+    assert (await run()).stdout == before and compared == [6, 4]
+    # The rows of other rules do not count.
+    monkeypatch.setattr(page_changes, "NOISE_RULES_VERSION", change_recorder.NOISE_RULES_VERSION + 1)
+    compared.clear()
+    assert (await run()).stdout == before and compared == [6, 5, 4, 3, 2]
+
+
 @pytest.mark.parametrize("options", [(), ("--all",)])
 async def test_nothing_saved_yet(listed, options):
     assert await listed(*options) == ([], [BOTTOM.format("0 pairs"), ALL_CHECKED])
@@ -314,8 +338,9 @@ async def test_database_error(run, monkeypatch):
     assert result.exit_code == 1 and result.stdout == "" and result.stderr.startswith("Error: Database read failed")
 
 
+@pytest.mark.parametrize("recorded", [False, True])
 @pytest.mark.parametrize("options", [(), ("--all",)])
-async def test_nothing_is_written(pages, listed, options):
+async def test_nothing_is_written(pages, run, options, recorded):
     async def rows():
         """Every row of every table, with the transaction that wrote it."""
         async with pages.factory() as session:
@@ -325,9 +350,10 @@ async def test_nothing_is_written(pages, listed, options):
                 f'SELECT xmin::text || row_to_json(t)::text FROM "{table}" t ORDER BY 1'))).all() for table in tables}
 
     await crawl(pages, dated(3), dated(4), dated(5, "Other words."))
+    if recorded: await record_changes(pages.factory)
     before = await rows()
-    assert before["document_version"] and before["crawl_attempt"]
-    assert (await listed(*options))[0]
+    assert before["document_version"] and before["crawl_attempt"] and bool(before["change"]) == recorded
+    assert "drishti diff" in (await run(*options)).stdout
     assert await rows() == before
 
 

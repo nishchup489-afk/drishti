@@ -15,16 +15,18 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import insert, select, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import defer
 from sqlalchemy.pool import NullPool
 
+from crawler.change_recorder import record_changes
 from crawler.processing import ProcessedDocument
 from crawler.writer.documents import store_document
 from db.models import CrawlAttempt, CrawlTarget, Document, Source
 from db.models.document_version import DocumentVersion
+from db.models.version_change import VersionChange
 
-BEFORE, REVISION, REPLAYED = "b7d2c9e41f06", "c5e8a13b7d24", "d3f6b8c02e95"
+BEFORE, REVISION, REPLAYED, CHANGE = "b7d2c9e41f06", "c5e8a13b7d24", "d3f6b8c02e95", "e7a4c1d90b36"
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 UPDATED = START + timedelta(days=100)
 LOOP_FACTORY = asyncio.SelectorEventLoop if sys.platform == "win32" else None
@@ -177,6 +179,31 @@ def test_existing_versions_are_no_replays_and_the_migration_runs_both_ways(datab
             {**row, "replayed": False, "confirmed_extractor_version": None} for row in before]
         command.downgrade(alembic, REVISION)
         assert database(stored) == before
+
+
+def test_changes_of_existing_versions_are_recorded_and_the_migration_runs_both_ways(database, alembic):
+    async def record(session):
+        await session.commit()
+        saved = await record_changes(async_sessionmaker(session.bind.engine))
+        rows = await session.execute(select(VersionChange.to_version, VersionChange.kind, VersionChange.detected_at))
+        return saved, [tuple(row) for row in rows]
+
+    async def add_version(session):
+        document_id = await session.scalar(select(Document.id).order_by(Document.id).limit(1))
+        await session.execute(insert(DocumentVersion).values(
+            document_id=document_id, version_no=2, fetched_at=UPDATED, content_hash="next", title="stored once",
+            body="Another text", metadata_={}, extractor_version=1))
+
+    command.upgrade(alembic, BEFORE)
+    database(fill)
+    command.upgrade(alembic, REPLAYED)
+    database(add_version)
+    for _ in range(2):
+        command.upgrade(alembic, CHANGE)
+        # The copied first version has no parser version.
+        assert database(record) == (1, [(2, "unsure", UPDATED)])
+        assert database(record)[0] == 0
+        command.downgrade(alembic, REPLAYED)
 
 
 def test_migration_of_an_empty_database(database, alembic):

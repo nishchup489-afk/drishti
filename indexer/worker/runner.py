@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db.core.session import DATABASE_UNAVAILABLE_ERRORS
 from config.indexer import IndexerConfig
+from crawler.change_recorder import record_changes
 from indexer.vocabulary import drain_vocabulary_changes
 from indexer.schemas import IndexCandidate, IndexResult, IndexStatus
 from indexer.selector import select_index_candidates, select_removal_candidates
@@ -268,6 +269,23 @@ async def run_worker(
     return 1 if failures else 0
 
 
+async def record_forever(session_factory: async_sessionmaker[AsyncSession], *, config: IndexerConfig) -> None:
+    """Record which new page versions are real changes, now and after every pause.
+
+    It runs next to run_worker. An error is logged and does not stop the indexing.
+    """
+    while True:
+        try:
+            saved = await record_changes(
+                session_factory, shard_count=config.shard_count, shard_index=config.shard_index)
+            if saved:
+                logger.info("[bold blue]CHANGES[/] recorded=%s", saved)
+        except Exception:
+            # The next round finds everything that is still missing.
+            logger.exception("[bold red]RECORDING CHANGES FAILED[/]")
+        await asyncio.sleep(config.poll_seconds)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Developer's Eye indexing worker")
     mode = parser.add_mutually_exclusive_group()
@@ -292,7 +310,17 @@ async def _main(config: IndexerConfig, forever: bool) -> int:
 
     try:
         async with IndexerMonitor(SessionFactory, batch_size=config.batch_size, concurrency=config.concurrency) as monitor:
-            return await run_worker(SessionFactory, config=config, forever=forever, monitor=monitor)
+            recorder = asyncio.create_task(record_forever(SessionFactory, config=config)) if forever else None
+            try:
+                result = await run_worker(SessionFactory, config=config, forever=forever, monitor=monitor)
+                if not forever:
+                    await record_changes(
+                        SessionFactory, shard_count=config.shard_count, shard_index=config.shard_index)
+                return result
+            finally:
+                if recorder:
+                    recorder.cancel()
+                    await asyncio.gather(recorder, return_exceptions=True)
     finally:
         await engine.dispose()
 

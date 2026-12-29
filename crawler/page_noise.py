@@ -9,6 +9,10 @@ from __future__ import annotations
 import re
 from datetime import timedelta
 
+# Raise it when the same two texts would get another kind or size in the `change` table, here
+# or in page_diff.py. The indexer then computes the rows of older rules again.
+NOISE_RULES_VERSION = 1
+
 _YEAR = r"(?:19|20)\d\d"
 _MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
           r"sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?")
