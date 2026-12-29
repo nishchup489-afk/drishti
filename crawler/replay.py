@@ -71,10 +71,12 @@ class Result:
     # The newest visit that was parsed. Its answer was read again.
     visited_at: datetime
     reason: str = ""
-    # Only for a page that would change: today's text, and the text saved from the same
-    # original if there is one. Today's text has no version number, because it is not saved.
+    # Only for a page that would change: today's text, and the saved text if there is one.
+    # Today's text has no version number, because it is not saved.
     new: DocumentVersion | None = None
     old: DocumentVersion | None = None
+    # Whether the saved text was read from the original that was read again now.
+    same_original: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -325,13 +327,14 @@ def _compare(
     for skipped in replayed.skipped:
         outcome = Outcome.REJECTED if saved_as else Outcome.NO_TEXT
         yield Result(page.address, outcome, visited_at, skipped.details or str(skipped.reason))
-    for document in replayed.documents:
-        yield _compare_document(document, page, saved_as, documents, visited_at)
-    if saved_as and replayed.documents:
-        current = {*saved_as, *(document.canonical_url for document in replayed.documents)}
-        for stored in documents.values():
-            if stored.target_id == page.target_id and stored.from_page and stored.url not in current:
-                yield Result(stored.url, Outcome.REPLACED, visited_at, f"now {saved_as[0]}")
+    if not replayed.documents:
+        return
+    results = [_compare_document(document, page, saved_as, documents, visited_at) for document in replayed.documents]
+    yield from results
+    current = {result.url for result in results}
+    for stored in documents.values():
+        if stored.target_id == page.target_id and stored.from_page and stored.url not in current:
+            yield Result(stored.url, Outcome.REPLACED, visited_at, f"now {results[0].url}")
 
 
 def _compare_document(
@@ -339,26 +342,35 @@ def _compare_document(
     visited_at: datetime,
 ) -> Result:
     url = document.canonical_url
-    moved = bool(saved_as) and url not in saved_as
-    stored = documents.get(saved_as[0] if moved else url)
-    # The saved text belongs to this original only if this address wrote it last.
-    own = stored is not None and stored.target_id == page.target_id and bool(saved_as)
+    stored = documents.get(url)
+    moved = False
+    if stored is None and saved_as and url not in saved_as:
+        # The text would get a new URL. It is compared with the text at the old one.
+        url, stored, moved = saved_as[0], documents.get(saved_as[0]), True
     if stored is not None and not stored.from_page:
         return Result(url, Outcome.STRUCTURED, visited_at)
-    if stored is not None and saved_as and not moved:
+    own = stored is not None and stored.target_id == page.target_id
+    if stored is not None and not moved:
         # The writer adds a version under the same condition.
         if stored.content_hash == document.content_hash:
             return Result(url, Outcome.SAME, visited_at)
+        # The saved text belongs to this address only if it was the last one to write it.
         if not own:
             return Result(url, Outcome.OTHER_ADDRESS, visited_at)
+    old = stored.version if stored is not None and own else None
+    # The crawl may have found no text in the newest original, or saved it under another URL.
+    same_original = url in saved_as
+    if moved:
+        reason = f"would be saved as {document.canonical_url}"
+    elif old is None:
+        reason = "has no saved text"
+    else:
+        reason = "" if same_original else "the saved text is from an earlier original"
     new = DocumentVersion(
         fetched_at=visited_at, content_hash=document.content_hash, title=document.title,
         description=document.description, body=document.body, extractor_version=EXTRACTOR_VERSION,
         metadata_={"headings": document.headings, "code_blocks": document.code_blocks})
-    old = stored.version if stored is not None and own else None
-    if moved:
-        return Result(saved_as[0], Outcome.CHANGED, visited_at, f"would be saved as {url}", new, old)
-    return Result(url, Outcome.CHANGED, visited_at, "" if old else "had no text", new, old)
+    return Result(url, Outcome.CHANGED, visited_at, reason, new, old, same_original)
 
 
 class Summary:

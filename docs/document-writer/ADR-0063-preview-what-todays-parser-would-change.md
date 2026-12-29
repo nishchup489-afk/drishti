@@ -52,10 +52,13 @@ The original did not change, so every difference is shown. The noise rules of AD
 | --- | --- |
 | Same hash | same text |
 | Other hash | would change |
-| The page would get another canonical URL | would change, with the new URL |
-| No text then, text now | would change |
+| The page would get a canonical URL that has no text yet | would change, with the new URL |
+| No text is saved, text now | would change |
+| The crawl found no text in the newest original, but an older text is saved | compared with the older text; if they differ, would change, with a note that the saved text is from an earlier original |
 | No text then, none now | counted as "no text to save", not as "same" |
-| Another address of the same page wrote the saved text | not compared |
+| Another address wrote the saved text, and it differs | not compared |
+
+`tests/crawler/worker/test_replay_and_writer.py` gives today's text to the real writer for many page histories. The writer must add a version exactly when the preview says "would change". The exceptions are texts from another address, a feed or an API. There the writer could replace the text, but the preview leaves it alone.
 
 ### Pages that cannot be replayed
 
@@ -152,6 +155,7 @@ The preview is only useful if zero means zero. So it uses the crawler's own func
 - Do not download anything during a replay.
 - Send a replayed page through `parse_resource` and `process`, like a downloaded one. Do not copy their logic.
 - Decide "would change" with `content_hash`, like the writer. Do not use the noise rules there.
+- Add a history to `test_replay_and_writer.py` for each new case in the comparison.
 - Count every page that was not compared, with its reason.
 - Do not hold a transaction open while parsing.
 - Keep database work out of the processes that parse, and keep the output the same for any number of cores.

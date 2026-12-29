@@ -36,6 +36,7 @@ The first version used one core. Its measurement of 53 pages per second was made
 
 - **The same body can come with new headers.** A server can add `X-Robots-Tag: noindex` or another charset to an unchanged page. The crawler parsed it again then, so the replay takes the headers from that visit and the body from the older one.
 - **Two addresses can be one page.** Only the address that wrote the saved text is compared. The other one is counted as "not compared".
+- **The newest visit can find no text in a page that has some saved**, for example after a new layout. The preview first counted such a page as a change, even if today's parser found the saved text again. A test now compares the preview with the real writer for many histories. It found the same mistake for a page with two addresses, and for a new canonical URL that already has the same text.
 - **An address can bring another page than before.** The page it brought first keeps its text but has no original of its own. This is counted, too.
 - **A page can have no text to save**, for example because of `noindex`. It is counted apart from "same text".
 - **A noise line is a real difference here.** The original is the same, so a changed date line comes from the parser. Nothing is hidden.

@@ -460,12 +460,14 @@ def diff(
     _print_diff(canonical_url, old, new, show_all=show_all)
 
 
-def _print_diff(canonical_url: str, old: DocumentVersion, new: DocumentVersion, *, show_all: bool) -> None:
+def _print_diff(
+    canonical_url: str, old: DocumentVersion, new: DocumentVersion, *, show_all: bool, same_original: bool = True,
+) -> None:
     if sys.stdout.isatty():
         _show_missing_characters_as_codes()
-        Console().print(DiffView(canonical_url, old, new, show_all))
+        Console().print(DiffView(canonical_url, old, new, show_all, same_original))
     else:
-        _print_text(diff_text(canonical_url, old, new, show_all=show_all))
+        _print_text(diff_text(canonical_url, old, new, show_all=show_all, same_original=same_original))
 
 
 def _show_missing_characters_as_codes() -> None:
@@ -532,7 +534,7 @@ def _print_result(result: Result) -> None:
         _print_text(f"URL: {result.url}\n\nThis page would change{reason}. From the original of {date}, today's "
                     f"parser reads {len(result.new.body or ''):,} characters of text with the title: {title}")
     else:
-        _print_diff(result.url, result.old, result.new, show_all=False)
+        _print_diff(result.url, result.old, result.new, show_all=False, same_original=result.same_original)
         _print_text(f"\nThis page would change{reason}.")
     _print_text("This was a preview. Nothing was saved.")
 
