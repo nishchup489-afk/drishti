@@ -10,6 +10,8 @@ code:
 - crawler/page_noise.py
 - crawler/page_versions.py:find_pair
 - crawler/monitor.py:diff
+- crawler/page_changes.py
+- crawler/monitor.py:changes
 supersedes: null
 superseded_by: null
 related:
@@ -21,7 +23,7 @@ related:
 
 ## TL;DR
 
-`drishti diff <url>` compares two saved versions of a page line by line. It hides a changed line only if a named rule explains the whole difference, and it always says how many changes it hid and why. A hidden real change is the worst mistake, so a rule that is not sure shows the line.
+`drishti diff <url>` compares two saved versions of a page line by line. It hides a changed line only if a named rule explains the whole difference, and it always says how many changes it hid and why. A hidden real change is the worst mistake, so a rule that is not sure shows the line. `drishti changes` lists the pages that changed recently, with the same comparison and the same rules.
 
 ## Context
 
@@ -29,7 +31,7 @@ Drishti keeps every text of a page (ADR-0061). A page that shows a new date or c
 
 ## Decision
 
-The command only reads. Nothing is stored, and the crawler does not use these rules yet.
+Both commands only read. Nothing is stored, and the crawler does not use these rules yet.
 
 ### Which versions
 
@@ -68,7 +70,7 @@ A line that keeps its text but becomes or stops being a heading or code is shown
 
 These rules apply only if the phrase is the whole line, or a whole part between dots as in `By Ana · Updated 3 May 2026 · 120 views`. After a date, "by" and a name, or a new sentence, may follow, and they must be the same in both versions.
 
-A number is round if it ends in two or more zeros or uses "k" or "m". A page counter only grows and is hardly ever round twice, but a plan limit is. So `1,210 views` becoming `1,255 views` is hidden, and `10,000 views` becoming `25,000 views` or `5,000 views` is shown.
+A number is round if it ends in two or more zeros or uses "k" or "m". A page counter mostly grows and is hardly ever round twice, but a plan limit is. A counter can go down, because comments and likes can be deleted. That is shown, because a limit that went down looks the same. So `1,210 views` becoming `1,255 views` is hidden, and `10,000 views` becoming `25,000 views` or `5,000 views` is shown.
 
 A rule cuts its part out of both lines. If the rest is equal, the change is hidden. If not, both lines are shown in full.
 
@@ -88,6 +90,24 @@ If the two versions have different extractor versions, or one is unknown, the ou
 
 `difflib` tries every pair of equal lines again after each match. With 3,000 equal lines that took three minutes. So at most 100,000 pairs are allowed. Above that, the most frequent lines cannot start a match, but they still match next to one. If they find none, they are shown as removed and added. That can show too much and never too little.
 
+### The list of changed pages
+
+`drishti diff` needs a URL, so `drishti changes` shows which pages are worth a look. It compares each version with the one before it, newest first, and prints the `poetry run drishti diff` command for each change.
+
+| Pair of versions | Result |
+| --- | --- |
+| At least one real change | Listed, with the number of small changes in it |
+| Only small changes, or no changed line | Counted. Small changes are counted for each rule. `--all` lists them |
+| Different extractor versions | Listed with a mark if there is a real change |
+| An extractor version is unknown | Skipped and counted. The text is from before Drishti kept versions |
+| A first version | Not a change |
+
+It stops after 20 changes, or after the number in `--limit`. If it finds fewer, it stops after 1,000 comparisons or 50 for each change in the limit, whichever is more. It also stops after reading over 100 times as many versions, because most of them can be first versions. So a higher limit also looks further back. If anything is left, the output says why it stopped and from which date on not everything was checked.
+
+Versions are read in batches through the index on `fetched_at`, first without their texts. The texts are loaded for ten pairs at a time. No transaction is open during a comparison.
+
+A page chooses its own canonical URL, and the printed command is meant to be copied. If a URL has characters that a shell may run or replace, such as `$(...)`, or `%CD%` in the Windows Command Prompt, no command is printed, only the URL and the version numbers.
+
 ## Options considered
 
 | Option | Pros | Cons | Verdict |
@@ -97,6 +117,7 @@ If the two versions have different extractor versions, or one is unknown, the ou
 | Match dates and numbers anywhere in a line | Hides more noise | Hides "Support ends in 2026" becoming 2027 | rejected |
 | Another diff library | May be faster | A new dependency; `difflib` is fast enough with the limit | rejected |
 | `difflib`'s own `autojunk` | Built in | Works only from 200 lines, and ignores frequent lines in every long page, also when there is time | rejected |
+| A `change` table first, then a list of it | Fast for any number of versions | Records the result of rules that nobody has tried on real pages | later |
 | Hide every changed count | Hides more noise | Hides a plan limit that changes | rejected |
 | Settings for the rules | Each user can choose | Nobody needs them yet, and results would differ between computers | rejected |
 
@@ -120,7 +141,9 @@ Shown noise costs a moment of reading. A hidden change is never found. Whole-lin
 ## Invariants
 
 - Every changed line is shown, or counted with the name of a rule.
-- The command writes nothing.
+- The commands write nothing.
+- `drishti changes` and `drishti diff` call the same function, so they agree about a pair of versions.
+- `drishti changes` never says that all versions were checked if some were not.
 - No difference inside code is hidden.
 
 ## Failure modes
@@ -142,14 +165,22 @@ Measured on Windows 11 and Python 3.14, median of 7 runs, comparison only:
 
 Other programs were using the computer. Another run was up to twice as fast.
 
+`drishti changes` on 20,000 versions of 13 KB (4,000 pages with 5 versions each), including the start of Python:
+
+| Data | Compared | Time |
+| --- | --- | --- |
+| About one change in ten is real | 153 pairs | 2.3 s |
+| No change is real | 1,000 pairs | 5.4 s |
+| No change is real, `--limit 100` | 5,000 pairs | 19 s |
+
 - Not tested: pages from real sites. The owner tries the command on those before the `change` table is built.
-- Tests: `tests/crawler/page_diff/`, `tests/crawler/worker/test_page_diff_command.py`. Each rule and each protection was broken once to see a test fail. Code has two protections. Breaking the first one alone changes nothing visible, because the second one still shows the line; breaking both fails ten tests.
+- Tests: `tests/crawler/page_diff/`, `tests/crawler/worker/test_page_diff_command.py`, `tests/crawler/worker/test_page_changes.py`. Each rule and each protection was broken once to see a test fail. Code has two protections. Breaking the first one alone changes nothing visible, because the second one still shows the line; breaking both fails ten tests.
 
 ## Revisit when
 
 - A real page shows a hidden change that matters. Add it as an example first.
 - More than a tenth of the shown changes on real pages are noise.
-- A comparison takes more than five seconds.
+- A comparison takes more than five seconds, or the default `drishti changes` more than ten.
 
 ## Rules for future changes
 
@@ -160,4 +191,7 @@ Other programs were using the computer. Another run was up to twice as fast.
 - Do not apply noise rules to code, tables, titles, headings, or a line that may be one of them.
 - Hide a count only if it did not go down and is not round in both versions.
 - Keep the limit on pairs of equal lines, or measure a page with thousands of equal lines.
-- Regression tests that must keep passing: `tests/crawler/page_diff/`, `test_page_diff_command.py`.
+- Compare versions for a list with `compare_versions`, and do not copy its logic.
+- Bound every search through saved versions, and say in the output where it stopped.
+- Print a command with a URL in it only if no shell can run a part of the URL.
+- Regression tests that must keep passing: `tests/crawler/page_diff/`, `test_page_diff_command.py`, `test_page_changes.py`.
