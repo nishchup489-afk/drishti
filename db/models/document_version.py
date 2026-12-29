@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Identity, Index, Integer, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Identity, Index, Integer, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -39,8 +39,16 @@ class DocumentVersion(Base):
     # As in document, with "headings" and "code_blocks", but without who acquired it
     metadata_: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB, nullable=False)
 
-    # EXTRACTOR_VERSION of the crawler that made this text; null if unknown
+    # EXTRACTOR_VERSION of the parser that made this text; null if unknown
     extractor_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # The newest parser version that read this same text from the original again, in
+    # `drishti replay --apply`. Null if none did.
+    confirmed_extractor_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    # True if a replay made this text from the same original as the version before. Then
+    # only the parser changed. A change of the page never has this mark.
+    replayed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     # The visit that brought this text, and its original response; null if unknown
     crawl_attempt_id: Mapped[int | None] = mapped_column(
