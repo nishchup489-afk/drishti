@@ -20,7 +20,7 @@ _REMOVE_TAGS = frozenset({
 _BLOCK_TAGS = frozenset({
     "address", "article", "blockquote", "dd", "div", "dl", "dt", "h1", "h2",
     "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "ol", "p",
-    "section", "table", "tbody", "tfoot", "th", "thead", "tr", "ul",
+    "section", "table", "tbody", "tfoot", "thead", "tr", "ul",
 })
 _NOISE_MARKERS = frozenset({
     "ad-banner", "advert", "advertisement", "breadcrumb", "breadcrumbs",

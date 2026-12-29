@@ -16,6 +16,8 @@ PAGE = b"""<html lang="en"><head><title> Python\xc2\xa0Generators | Example </ti
 # intended change, raise EXTRACTOR_VERSION and add a line. Never edit an old line.
 FINGERPRINTS = {
     1: "9222f42b28d4f6ac2c22515a17f20e6ed6811338c7c2ef6bff53647c6d1abc8d",
+    # Header cells of a table stay in one line.
+    2: "49edd74f4c3d55a1ee28a3a01c366dc65e19afdad19490bcede7ed5d98fdc0b8",
 }
 
 

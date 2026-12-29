@@ -158,7 +158,8 @@ def _in_table(before: str, line: str, after: str) -> bool:
     """The parser joins the cells of a row with " | ", but a sentence can contain that too.
 
     It is a table if a neighbor has cells as well, or if a cell begins or ends at a line
-    break, which happens with header cells and with cells that hold paragraphs.
+    break, which happens with cells that hold paragraphs, and with header cells in texts
+    from before extractor version 2.
     """
     return (line.startswith("|") or line.endswith(" |") or after.startswith("|") or before.endswith(" |")
             or _has_cells(line) and (_has_cells(before) or _has_cells(after)))
