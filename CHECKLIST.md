@@ -190,17 +190,18 @@ Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exi
 
 [Plan](universal/1.6_plan.md)
 
-- [ ] Simulation test: synthetic pages with known change rates. Compare missed changes and visits of the fixed interval, the step rule and the estimate
-- [ ] Counters for each target: `checks`, `changes`, `last_changed_at` and its own interval
+- [ ] Simulation test: synthetic pages with known change rates and the present mix of intervals. Compare found changes, delay and visits, also at the same number of visits
 - [ ] Step rule: half the interval after a real change, one and a half times after none, between 6 hours and 30 days
 - [ ] Replace the fixed `crawl_interval_seconds` in `crawler/scheduler/repository.py` with the interval of the target
-- [ ] Rotating ads do not shorten the interval
-- [ ] Estimated change rate for targets with enough data, if the simulation is for it
-- [ ] Read `lastmod` from sitemaps, and visit a page soon if its date is newer than the last visit
-- [ ] Visit sitemaps with dates once a day
+- [ ] The answer of the indexer counts exactly once, also if it comes late
 - [ ] Limits for a single source (e.g. pricing pages at least every 6h, archive pages at least every 30d)
+- [ ] No page waits forever if a host has more due pages than its pause allows
+- [ ] Read `lastmod` from sitemaps, and measure on real sites how often it is right
+- [ ] Visit a page soon if its date is newer than the last visit, and sitemaps with dates once a day, if the dates are right often enough
+- [ ] Places that change on each visit cause at most one visit a day, if the tests with prices and stock levels pass
+- [ ] Estimated change rate with the time between visits, if it is better than the step rule
 - [ ] Document the formula and trade-off in `docs/scheduler-and-leases/`
-- **Done when:** on the simulation, adaptive scheduling catches at least as many changes as fixed scheduling with fewer fetches, and the numbers are published.
+- **Done when:** in the simulation, adaptive scheduling finds at least 25% more changes than fixed scheduling with the same number of fetches, needs no more fetches in total than today, and the numbers are published.
 
 ### 1.7 Crawl definitions in config files
 - [ ] YAML/TOML job file format (see README draft): `job`, `seeds`, `scope`, `politeness`, `revisit`, `fetch`, `versions`, `storage`, `budget`
