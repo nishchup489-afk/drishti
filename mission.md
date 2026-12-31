@@ -1,6 +1,6 @@
 # Mission: 1.6 Adaptive recrawl
 
-The current feature. The mission of Drishti is in [universal/mission.md](universal/mission.md), the whole plan is in [universal/1.6_plan.md](universal/1.6_plan.md), and the tasks are in [CHECKLIST.md](CHECKLIST.md#16-adaptive-recrawl).
+The current feature. The mission of Drishti is in [universal/mission.md](universal/mission.md), the long version is in [universal/1.6_mission.md](universal/1.6_mission.md), the plan is in [universal/1.6_plan.md](universal/1.6_plan.md), and the tasks are in [CHECKLIST.md](CHECKLIST.md#16-adaptive-recrawl).
 
 **Drishti learns how often each page really changes, and visits it that often.**
 

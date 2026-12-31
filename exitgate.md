@@ -1,6 +1,6 @@
 # Exit gate: 1.6 Adaptive recrawl
 
-The current feature is done when every box here is ticked and [universal/exitgate.md](universal/exitgate.md) holds. The plan is in [universal/1.6_plan.md](universal/1.6_plan.md).
+The current feature is done when every box here is ticked and [universal/exitgate.md](universal/exitgate.md) holds. How each box is proven is in [universal/1.6_exitgate.md](universal/1.6_exitgate.md).
 
 ## Decided
 

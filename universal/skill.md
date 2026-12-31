@@ -5,7 +5,7 @@ True for every feature. What the current feature needs is in [skill.md](../skill
 ## Steps
 
 1. **Pick** the next open feature in [CHECKLIST.md](../CHECKLIST.md). One feature at a time, in order.
-2. **Write its plan** as `universal/<number>_plan.md`, for example [1.6_plan.md](1.6_plan.md). It stays there after the feature is done.
+2. **Write its files** in `universal/`: `<number>_mission.md`, `<number>_plan.md` and `<number>_exitgate.md`, for example [1.6_plan.md](1.6_plan.md). They stay there after the feature is done.
 3. **Fill the four root files** for it: `mission.md`, `techstack.md`, `skill.md`, `exitgate.md`.
 4. **Decide together.** Open questions are answered before any code is written.
 5. **Plan the code.** A change that adds a table or crosses packages needs an execution plan ([PLAN.md](../PLAN.md)).
