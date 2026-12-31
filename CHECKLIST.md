@@ -214,14 +214,21 @@ Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exi
 - **Done when:** a new crawl is set up by writing a file, not by editing Python.
 
 ### 1.8 Plugin architecture
-- [ ] `typing.Protocol` interfaces: `Fetcher`, `Parser`, `Extractor`, `ChangeClassifier`, `StorageSink`
-- [ ] Scrapy-style middleware chain around fetch (request → middlewares → fetcher → middlewares → response)
-- [ ] Plugin registry using Python entry points (`[project.entry-points."drishti.parsers"]`)
-- [ ] Port the existing pieces onto the interfaces: HTTP fetcher, HTML / RSS-Atom / sitemap / JSON parsers, Postgres writer
-- [ ] Plugins never touch the frontier directly
-- [ ] One external example plugin in `examples/plugins/` with its own test
-- [ ] Docs: `docs/plugins.md`, covering how to write, register and test a plugin
-- **Done when:** a parser can be added from a separate package without editing Drishti's code.
+
+[Mission](universal/1.8_mission.md) · [Plan](universal/1.8_plan.md) · [Exit gate](universal/1.8_exitgate.md)
+
+- [ ] Implement all five `typing.Protocol` interfaces: `Fetcher`, `Parser`, `Extractor`, `ChangeClassifier` and `StorageSink`
+- [ ] Adapt HTTP, HTML, RSS/Atom, sitemap, JSON, extraction, change classification and the PostgreSQL writer
+- [ ] Discover pip-installed packages through Python entry points. Enable trusted plugins only, in process. Check plugin API version 1 before running
+- [ ] Select by explicit TOML override, then highest matching priority. Reject unresolved ties
+- [ ] Ordered fetch middleware for permitted headers, metrics, inspection, rejection and derived content. Core owns policy, frontier, leases and retries
+- [ ] Record selected plugins and versions. Use the same dispatch for live parsing and offline replay. Require explicit reprocessing for upgrades
+- [ ] Report failures per item and continue unrelated work. Stop on invalid required setup
+- [ ] Keep PostgreSQL authoritative. Deliver optional outputs after commit with durable retries and stable delivery keys
+- [ ] `drishti plugins list`, `drishti plugins info NAME` and `drishti plugins check`
+- [ ] External examples in `examples/plugins/` with tests. Start with Markdown, then products, jobs, research articles and real estate
+- [ ] `docs/plugins.md` explains how to write, register, trust, select, test and upgrade a plugin
+- **Done when:** a separate package adds a parser without core edits, all five interfaces work, and the plugin exit gate passes.
 
 ### Release 0.2.0
 
@@ -400,8 +407,29 @@ Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exi
 - [ ] Test in the simulation of 1.6 with more due pages than visits
 - **Done when:** with the same number of visits, more changes are found than with 1.6 alone.
 
+### 3.9 Sandboxed plugins
+- [ ] Isolate untrusted code from the host, credentials, network, other jobs and the frontier. Keep mandatory policies in core
+- [ ] Enforce time, memory and output limits and report failures without stopping other jobs
+- **Done when:** isolation and recovery tests pass before accepting untrusted plugins.
+
+### 3.10 Replaceable document storage
+- [ ] Allow another primary document store while core retains ownership of leases, scheduling and the frontier
+- [ ] Define consistency, version identity, migration, rollback, replay and recovery across stores
+- **Done when:** the same history and recovery suite passes with PostgreSQL and a second document store.
+
+### 3.11 Free local crawling and paid cloud crawling
+- [ ] Keep local crawling free and independent of a cloud account, subscription or billing service
+- [ ] Make hosted execution an explicit choice under a paid plan. Show where a job runs and what data leaves the device
+- [ ] Use 2.9 accounting for hosted usage and plan limits. Isolate customer jobs and storage. Decide pricing and quotas separately
+- **Done when:** a local job runs without cloud access, hosted jobs enforce plan limits, and a billing failure cannot interrupt local crawling.
+
+### 3.12 Desktop compatibility and updates
+- [ ] Show the required app and plugin API versions. Offer an automatic update or require an update by a published deadline. Set the grace period and offline policy before rollout
+- [ ] Preserve local job files, originals and history. Apply updates between runs and provide recovery for failed updates
+- **Done when:** an outdated install gets a clear deadline and tested update path. A failed update preserves data and local access without requiring payment.
+
 ### Phase 3 exit criteria
-- [ ] All 3.1–3.8 done with tests
+- [ ] All 3.1–3.12 done with tests
 - [ ] Multi-node benchmark published (throughput vs nodes)
 
 ---
