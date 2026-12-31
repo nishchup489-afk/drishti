@@ -203,13 +203,17 @@ Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exi
 - **Done when:** on the simulation, adaptive scheduling catches at least as many changes as fixed scheduling with fewer fetches, and the numbers are published.
 
 ### 1.7 Crawl definitions in config files
-- [ ] YAML/TOML job file format (see README draft): `job`, `seeds`, `scope`, `politeness`, `revisit`, `fetch`, `versions`, `storage`, `budget`
-- [ ] Pydantic (or similar) schema with clear error messages
-- [ ] `drishti validate <job.yaml>` command
-- [ ] `drishti run <job.yaml>` command
-- [ ] Save the job file's hash with every crawl it produces (reproducibility)
-- [ ] Map the current Python constants in `config/crawler.py` and `config/fetcher.py` onto config fields; constants become defaults
-- [ ] Example job files in `examples/`
+
+[Plan](universal/1.7_plan.md)
+
+- [ ] TOML job file with the sites, scope, run mode, pause and revisit limits. Only settings that work today
+- [ ] Check with clear error messages. It works without a file, so that an app can use it later
+- [ ] `drishti validate <job.toml>` command
+- [ ] `drishti run <job.toml>` command, crawls only the sites of the file
+- [ ] The file wins: a change is shown, and also counts for pages that are already known
+- [ ] Save the text of each version of a job file once, and link every visit to it (reproducibility)
+- [ ] The constants in `config/crawler.py` and `config/fetcher.py` that a job file can set become defaults
+- [ ] Example job files in `examples/`, checked by the tests
 - [ ] Rule: config controls crawl **policy**; extraction **logic** stays in code
 - **Done when:** a new crawl is set up by writing a file, not by editing Python.
 
