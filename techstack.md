@@ -18,8 +18,8 @@ The current feature. The stack of Drishti is in [universal/techstack.md](univers
 
 ## Likely to be new
 
-- Four columns in `crawl_target` for each page: its interval, checks, real changes and the date of the last one. One column in `change` for the place of a change. Both with a migration.
-- The function that computes the interval, with the step rule and the estimate. It gets plain values and returns seconds, so that the simulation and the crawler use the same code.
+- Columns in `crawl_target` for the interval of a page and the version whose answer it waits for. Later, for the last sitemap date. All with a migration. No counters, because `crawl_attempt` and `change` have the history.
+- The function that computes the interval. It gets plain values and returns seconds, so that the simulation and the crawler use the same code.
 - Reading `lastmod` in `crawler/parser/sitemap.py`. Today only the addresses are read.
 - A simulation in `tests/benchmarks/`.
 

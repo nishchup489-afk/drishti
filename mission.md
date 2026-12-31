@@ -10,15 +10,18 @@ Today every page of a site has the same fixed interval, `crawl_interval_seconds`
 
 ## Goal
 
-Find at least as many changes as today, with fewer visits.
+Find clearly more changes than a fixed interval with the same number of visits, and need no more visits in total than today.
 
 ## In
 
-- A step rule for every page, and an estimate for pages with enough data.
+- A step rule for every page.
 - Sitemap dates, so that a page is visited soon after its site says that it changed.
-- Rotating ads do not cause more visits.
+- Places that change on each visit, such as ads, cause at most one visit a day.
+- An estimate for pages with enough data.
 - Limits for all pages (6 hours to 30 days) and own limits for a site.
 - A simulation that compares the new schedule with the fixed one.
+
+Sitemap dates, rotating places and the estimate are left out if they fail their tests.
 
 ## Out
 
@@ -30,9 +33,9 @@ Find at least as many changes as today, with fewer visits.
 
 | Question | Answer |
 | --- | --- |
-| Rule | Half the interval after a real change, one and a half times after none. The estimate takes over with enough data |
+| Rule | Half the interval after a real change, one and a half times after none. The estimate takes over with enough data, if it is better |
 | Limits | 6 hours to 30 days |
-| Rotating ads | Do not count, but `drishti changes` shows them |
+| Rotating ads | They count, but cause at most one visit a day |
 | `unsure` changes | The interval stays |
-| No row in the `change` table | The interval stays |
+| No row in the `change` table yet | The interval stays, and the page waits for the answer |
 | New pages | Start with the interval of their site |
