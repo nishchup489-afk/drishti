@@ -5,13 +5,14 @@ True for every feature. What the current feature needs is in [skill.md](../skill
 ## Steps
 
 1. **Pick** the next open feature in [CHECKLIST.md](../CHECKLIST.md). One feature at a time, in order.
-2. **Fill the four root files** for it: `mission.md`, `techstack.md`, `skill.md`, `exitgate.md`.
-3. **Decide together.** Open questions are answered before any code is written.
-4. **Plan.** A change that adds a table or crosses packages needs an execution plan ([PLAN.md](../PLAN.md)).
-5. **Build** on a new branch with a plain name, such as `adaptive-recrawl`. Tests first.
-6. **Review and test** against both exit gates.
-7. **Pull request.** One change each. Merge when the checks are green and every review comment is answered.
-8. **Close.** Tick the checklist, then fill the root files for the next feature. Git keeps the old ones.
+2. **Write its plan** as `universal/<number>_plan.md`, for example [1.6_plan.md](1.6_plan.md). It stays there after the feature is done.
+3. **Fill the four root files** for it: `mission.md`, `techstack.md`, `skill.md`, `exitgate.md`.
+4. **Decide together.** Open questions are answered before any code is written.
+5. **Plan the code.** A change that adds a table or crosses packages needs an execution plan ([PLAN.md](../PLAN.md)).
+6. **Build** on a new branch with a plain name, such as `adaptive-recrawl`. Tests first.
+7. **Review and test** against both exit gates.
+8. **Pull request.** One change each. Merge when the checks are green and every review comment is answered.
+9. **Close.** Tick the checklist, then fill the root files for the next feature. Git keeps the old ones.
 
 ## Who does what
 

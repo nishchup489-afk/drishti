@@ -1,8 +1,8 @@
 # Tech stack: 1.6 Adaptive recrawl
 
-The current feature. The stack of Drishti is in [universal/techstack.md](universal/techstack.md).
+The current feature. The stack of Drishti is in [universal/techstack.md](universal/techstack.md), and the whole plan is in [universal/1.6_plan.md](universal/1.6_plan.md).
 
-**New dependencies: none expected.**
+**New dependencies: none.**
 
 ## What is there already
 
@@ -18,8 +18,9 @@ The current feature. The stack of Drishti is in [universal/techstack.md](univers
 
 ## Likely to be new
 
-- Columns or a table for the numbers of each address, with a migration.
-- The function that computes the interval. It gets plain values and returns seconds, so that the simulation and the crawler use the same code.
+- Four columns in `crawl_target` for each page: its interval, checks, real changes and the date of the last one. One column in `change` for the place of a change. Both with a migration.
+- The function that computes the interval, with the step rule and the estimate. It gets plain values and returns seconds, so that the simulation and the crawler use the same code.
+- Reading `lastmod` in `crawler/parser/sitemap.py`. Today only the addresses are read.
 - A simulation in `tests/benchmarks/`.
 
 ## Limits

@@ -187,11 +187,18 @@ Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exi
 - **Done when:** a real docs page edit shows up as a clean, readable diff, and a timestamp-only edit shows nothing.
 
 ### 1.6 Adaptive recrawl
-- [ ] Per-target change stats: `checks`, `changes`, `last_changed_at`, estimated change rate
-- [ ] Interval rule: shrink the interval after a change, grow it after no change, clamped to `[min_interval, max_interval]`
-- [ ] Replace the fixed `crawl_interval_seconds` in `crawler/scheduler/repository.py` with the adaptive value
-- [ ] Per-source overrides (e.g. pricing pages minimum 6h, archive pages maximum 30d)
-- [ ] Simulation test: synthetic pages with known change rates, measure missed changes vs fetches spent
+
+[Plan](universal/1.6_plan.md)
+
+- [ ] Simulation test: synthetic pages with known change rates. Compare missed changes and visits of the fixed interval, the step rule and the estimate
+- [ ] Counters for each target: `checks`, `changes`, `last_changed_at` and its own interval
+- [ ] Step rule: half the interval after a real change, one and a half times after none, between 6 hours and 30 days
+- [ ] Replace the fixed `crawl_interval_seconds` in `crawler/scheduler/repository.py` with the interval of the target
+- [ ] Rotating ads do not shorten the interval
+- [ ] Estimated change rate for targets with enough data, if the simulation is for it
+- [ ] Read `lastmod` from sitemaps, and visit a page soon if its date is newer than the last visit
+- [ ] Visit sitemaps with dates once a day
+- [ ] Limits for a single source (e.g. pricing pages at least every 6h, archive pages at least every 30d)
 - [ ] Document the formula and trade-off in `docs/scheduler-and-leases/`
 - **Done when:** on the simulation, adaptive scheduling catches at least as many changes as fixed scheduling with fewer fetches, and the numbers are published.
 
@@ -386,8 +393,15 @@ Done: 1.1, 1.2, 1.3, 1.4 and 1.5. Order of the rest: 1.6, 1.7, 1.8, then the exi
 - [ ] Evaluate whether a custom inverted index is worth it vs Postgres full-text search (write up the decision)
 - **Done when:** storage per 100k docs drops measurably with no search-quality loss.
 
+### 3.8 Visit budget
+- [ ] A maximum number of visits for each day, for the whole crawl
+- [ ] Give the visits to the pages where they find the most changes, from the estimated change rates of 1.6
+- [ ] Every page keeps a longest interval, so that none is forgotten
+- [ ] Test in the simulation of 1.6 with more due pages than visits
+- **Done when:** with the same number of visits, more changes are found than with 1.6 alone.
+
 ### Phase 3 exit criteria
-- [ ] All 3.1–3.7 done with tests
+- [ ] All 3.1–3.8 done with tests
 - [ ] Multi-node benchmark published (throughput vs nodes)
 
 ---
